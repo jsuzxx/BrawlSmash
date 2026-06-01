@@ -1,17 +1,18 @@
 import math
 import pygame
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Optional
 
 from game.constants import (
     PLAYER_WIDTH, PLAYER_HEIGHT,
-    WALK_SPEED, WALK_ACCEL,
+    WALK_SPEED, WALK_ACCEL, RUN_SPEED, RUN_ACCEL, WALK_TO_RUN_FRAMES,
     GROUND_FRICTION, AIR_FRICTION, HITSTUN_FRICTION,
-    GRAVITY, MAX_FALL_SPEED,
+    GRAVITY, MAX_FALL_SPEED, FAST_FALL_SPEED,
     JUMP_FORCE, DOUBLE_JUMP_FORCE,
     BLAST_LEFT, BLAST_RIGHT, BLAST_TOP, BLAST_BOTTOM,
-    RESPAWN_INVINCIBILITY_FRAMES,
+    RESPAWN_INVINCIBILITY_FRAMES, PLATFORM_PASS_FRAMES,
+    SHIELD_MAX_HP, SHIELD_DEPLETE, SHIELD_REGEN, SHIELD_BREAK_STUN,
 )
 from game.hitbox import Hitbox, Hurtbox
 
@@ -21,59 +22,91 @@ from game.hitbox import Hitbox, Hurtbox
 class PlayerState(Enum):
     IDLE       = auto()
     WALKING    = auto()
+    RUNNING    = auto()
     AIRBORNE   = auto()
-    ATTACKING  = auto()   # ground attack
+    ATTACKING  = auto()   # grounded attack
     AIR_ATTACK = auto()   # aerial attack
+    SHIELDING  = auto()
     HITSTUN    = auto()
     DEAD       = auto()
 
 
-# ── Attack definitions ────────────────────────────────────────────────────────
+# ── Attack frame data ─────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class AttackDef:
-    """
-    Frame data and properties for one attack.
-    All timings are in frames (1 frame = 1/60 s).
-    """
     name:        str
-    startup:     int    # frames before the hitbox appears
-    active:      int    # frames the hitbox is active
-    recovery:    int    # frames after the hitbox disappears (no action)
-    hb_offset_x: int    # hitbox center X offset (positive = in front)
-    hb_offset_y: int    # hitbox center Y offset (positive = downward)
+    startup:     int    # frames before hitbox appears
+    active:      int    # frames hitbox is live
+    recovery:    int    # frames after hitbox (no action)
+    hb_offset_x: int    # hitbox center X relative to owner (×facing)
+    hb_offset_y: int    # hitbox center Y relative to owner center
     hb_w:        int
     hb_h:        int
     damage:      float
-    base_kb:     float  # B in the knockback formula
-    kb_angle:    float  # degrees: 0 = right, 90 = straight up
+    base_kb:     float
+    kb_angle:    float  # degrees: 0=right, 90=up, 270=down
+    reverse_kb:  bool = False   # flip horizontal knockback direction (bair)
 
     @property
     def total_frames(self) -> int:
         return self.startup + self.active + self.recovery
 
 
+# 9-move library ───────────────────────────────────────────────────────────────
 ATTACK_LIBRARY: dict[str, AttackDef] = {
-    # Horizontal jab — quick poke
-    "neutral": AttackDef(
-        name="neutral",
-        startup=4, active=6, recovery=10,
-        hb_offset_x=46, hb_offset_y=0, hb_w=54, hb_h=38,
-        damage=7.0, base_kb=6.0, kb_angle=38,
+    # ── Ground ────────────────────────────────────────────────────────────────
+    "jab": AttackDef(
+        "jab", startup=3, active=5, recovery=8,
+        hb_offset_x=44, hb_offset_y=0, hb_w=48, hb_h=36,
+        damage=5.0, base_kb=4.0, kb_angle=40,
     ),
-    # Up-tilt / up-air — vertical launcher
-    "up": AttackDef(
-        name="up",
-        startup=5, active=5, recovery=12,
-        hb_offset_x=0, hb_offset_y=-52, hb_w=40, hb_h=56,
+    "ftilt": AttackDef(
+        "ftilt", startup=7, active=5, recovery=12,
+        hb_offset_x=52, hb_offset_y=-5, hb_w=58, hb_h=42,
+        damage=9.0, base_kb=7.0, kb_angle=38,
+    ),
+    "utilt": AttackDef(
+        "utilt", startup=5, active=5, recovery=12,
+        hb_offset_x=0, hb_offset_y=-52, hb_w=44, hb_h=56,
         damage=10.0, base_kb=10.0, kb_angle=88,
     ),
-    # Down-tilt — low-angle spike
-    "down": AttackDef(
-        name="down",
-        startup=6, active=8, recovery=14,
-        hb_offset_x=34, hb_offset_y=22, hb_w=62, hb_h=36,
-        damage=12.0, base_kb=8.0, kb_angle=30,
+    "dtilt": AttackDef(
+        "dtilt", startup=6, active=7, recovery=14,
+        hb_offset_x=36, hb_offset_y=24, hb_w=60, hb_h=34,
+        damage=8.0, base_kb=7.0, kb_angle=28,
+    ),
+    "dash_atk": AttackDef(
+        "dash_atk", startup=5, active=8, recovery=16,
+        hb_offset_x=50, hb_offset_y=-8, hb_w=58, hb_h=50,
+        damage=11.0, base_kb=9.0, kb_angle=35,
+    ),
+    # ── Aerials ───────────────────────────────────────────────────────────────
+    "nair": AttackDef(
+        "nair", startup=4, active=10, recovery=8,
+        hb_offset_x=0, hb_offset_y=0, hb_w=60, hb_h=64,
+        damage=7.0, base_kb=6.0, kb_angle=45,
+    ),
+    "fair": AttackDef(
+        "fair", startup=6, active=6, recovery=14,
+        hb_offset_x=50, hb_offset_y=5, hb_w=54, hb_h=44,
+        damage=10.0, base_kb=8.0, kb_angle=40,
+    ),
+    "bair": AttackDef(
+        "bair", startup=5, active=7, recovery=12,
+        hb_offset_x=-50, hb_offset_y=0, hb_w=52, hb_h=42,
+        damage=11.0, base_kb=9.0, kb_angle=42,
+        reverse_kb=True,
+    ),
+    "uair": AttackDef(
+        "uair", startup=5, active=6, recovery=16,
+        hb_offset_x=0, hb_offset_y=-54, hb_w=46, hb_h=56,
+        damage=10.0, base_kb=10.0, kb_angle=88,
+    ),
+    "dair": AttackDef(
+        "dair", startup=12, active=5, recovery=20,
+        hb_offset_x=0, hb_offset_y=44, hb_w=44, hb_h=40,
+        damage=14.0, base_kb=9.0, kb_angle=270,   # meteor spike
     ),
 }
 
@@ -83,8 +116,7 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
 class Player:
     def __init__(
         self,
-        x: int,
-        y: int,
+        x: int, y: int,
         color: tuple,
         controls: dict,
         name: str = "P?",
@@ -93,148 +125,270 @@ class Player:
     ):
         self.name        = name
         self.color       = color
-        self.weight      = weight           # W in knockback formula
+        self.weight      = weight
         self.respawn_pos = respawn_pos or (x, y)
         self.controls    = controls
 
-        # Sub-pixel precision positions; rect is derived from these each frame
+        # Sub-pixel positions (rect derived each frame)
         self.x = float(x)
         self.y = float(y)
         self.rect = pygame.Rect(x, y, PLAYER_WIDTH, PLAYER_HEIGHT)
 
-        # Velocity (px / frame)
         self.vx: float = 0.0
         self.vy: float = 0.0
-        self.facing: int = 1   # 1 = right, -1 = left
+        self.facing: int = 1
 
-        # Ground / jump
         self.on_ground       = False
         self.jumps_remaining = 2
+        self.just_landed     = False   # True for 1 frame after touching ground
 
         # Combat
         self.damage_percent   = 0.0
         self.hurtbox          = Hurtbox(self)
         self.active_hitboxes: list[Hitbox] = []
 
-        # Attack state
+        # Attack
         self._atk_def:   Optional[AttackDef] = None
         self._atk_frame: int = 0
 
         # Timers
         self._hitstun_frames    = 0
         self._invincible_frames = 0
+        self._platform_pass     = 0   # frames to ignore platform tops
 
-        # State machine
+        # Shield
+        self._shield_hp   = SHIELD_MAX_HP
+        self._shield_broken = False
+
+        # Run state
+        self._dir_streak = 0    # consecutive frames holding same horizontal direction
+        self._prev_h_dir = 0
+
+        # Match integration
+        self.pending_death = False
+
+        # State
         self.state = PlayerState.AIRBORNE
 
-        # Edge-detect jump / attack (avoid auto-repeat on held keys)
-        self._prev_jump   = False
-        self._prev_attack = False
+        # Previous key states (edge detection)
+        self._prev: dict[int, bool] = {}
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def handle_input(self, keys):
-        """Process keyboard state for this frame. Call before update()."""
         c = self.controls
 
-        jump_held   = bool(keys[c['jump']])
-        attack_held = bool(keys[c['attack']])
+        def just(key) -> bool:
+            return bool(keys[key]) and not self._prev.get(key, False)
 
-        jump_just_pressed   = jump_held   and not self._prev_jump
-        attack_just_pressed = attack_held and not self._prev_attack
+        jump_jp   = just(c['jump'])
+        attack_jp = just(c['attack'])
+        down_jp   = just(c['down'])
 
-        self._prev_jump   = jump_held
-        self._prev_attack = attack_held
+        shield_held = bool(keys[c['shield']])
 
-        if self.state in (PlayerState.HITSTUN, PlayerState.DEAD):
+        blocked   = self.state in (PlayerState.HITSTUN, PlayerState.DEAD)
+        in_attack = self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK)
+
+        # Update prev keys FIRST so repeated calls in same frame are idempotent
+        for k in c.values():
+            self._prev[k] = bool(keys[k])
+
+        if blocked:
             return
 
-        in_attack = self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK)
+        # ── Shield (takes priority over movement & attack) ────────────────────
+        if shield_held and self.on_ground and not in_attack and not self._shield_broken:
+            self.state    = PlayerState.SHIELDING
+            self._shield_hp = max(0.0, self._shield_hp - SHIELD_DEPLETE)
+            if self._shield_hp <= 0:
+                self._trigger_shield_break()
+            return   # no other input processed while shielding
+        elif self.state == PlayerState.SHIELDING:
+            self.state = PlayerState.IDLE
 
         # ── Horizontal movement ───────────────────────────────────────────────
         if not in_attack:
+            h_dir = 0
             if keys[c['left']]:
-                if self.vx > -WALK_SPEED:
-                    self.vx = max(self.vx - WALK_ACCEL, -WALK_SPEED)
-                self.facing = -1
+                h_dir = -1
             elif keys[c['right']]:
-                if self.vx < WALK_SPEED:
-                    self.vx = min(self.vx + WALK_ACCEL, WALK_SPEED)
-                self.facing = 1
+                h_dir = 1
 
-        # ── Jump (edge-triggered; grab priority so up-air works) ──────────────
+            if h_dir == self._prev_h_dir and h_dir != 0:
+                self._dir_streak = min(self._dir_streak + 1, WALK_TO_RUN_FRAMES + 1)
+            else:
+                self._dir_streak = 0
+            self._prev_h_dir = h_dir
+
+            is_running = (self._dir_streak >= WALK_TO_RUN_FRAMES and self.on_ground)
+            speed = RUN_SPEED if is_running else WALK_SPEED
+            accel = RUN_ACCEL if is_running else WALK_ACCEL
+
+            if h_dir == -1:
+                if self.vx > -speed:
+                    self.vx = max(self.vx - accel, -speed)
+                self.facing = -1
+            elif h_dir == 1:
+                if self.vx < speed:
+                    self.vx = min(self.vx + accel, speed)
+                self.facing = 1
+        else:
+            self._dir_streak = 0
+            self._prev_h_dir = 0
+
+        # ── Fast fall ─────────────────────────────────────────────────────────
+        if down_jp and not self.on_ground and self.vy >= 0:
+            self.vy = FAST_FALL_SPEED
+
+        # ── Platform drop ─────────────────────────────────────────────────────
+        if down_jp and self.on_ground:
+            self._platform_pass = PLATFORM_PASS_FRAMES
+
+        # ── Jump ──────────────────────────────────────────────────────────────
         jumped = False
-        if jump_just_pressed and self.jumps_remaining > 0:
-            force = JUMP_FORCE if self.jumps_remaining == 2 else DOUBLE_JUMP_FORCE
-            self.vy = force
+        if jump_jp and self.jumps_remaining > 0:
+            is_double = self.jumps_remaining < 2
+            force     = DOUBLE_JUMP_FORCE if is_double else JUMP_FORCE
+            self.vy   = force
             self.jumps_remaining -= 1
             self.on_ground = False
+            self._platform_pass = 0
             jumped = True
+            # sound callback set by Game
+            if hasattr(self, '_sfx_jump'):
+                self._sfx_jump(is_double)
 
-        # ── Attack ───────────────────────────────────────────────────────────
-        # Directional modifier: holding 'up'/'down' when attack fires.
-        # Because 'jump' and 'up' share the same key, the edge-detect above
-        # ensures jump only fires on the FIRST frame the key is pressed.
-        # On subsequent frames the key is "held", so pressing attack with it
-        # still held correctly maps to an up-attack without re-triggering a jump.
-        if attack_just_pressed and not jumped and not in_attack:
-            if keys[c['up']]:
-                self._start_attack("up")
-            elif keys[c['down']]:
-                self._start_attack("down")
-            else:
-                self._start_attack("neutral")
+        # ── Attack ────────────────────────────────────────────────────────────
+        if attack_jp and not jumped and not in_attack:
+            self._select_attack(keys, c)
 
     def update(self, platforms):
-        """Advance physics, combat, and state machine by one frame."""
+        prev_ground = self.on_ground
         self._update_physics(platforms)
+        self.just_landed = self.on_ground and not prev_ground
         self._update_combat()
         self._update_state()
         self._check_blast_zones()
 
-    def receive_hit(self, hitbox: Hitbox):
-        """Apply damage and knockback from an incoming hitbox."""
+    def receive_hit(self, hitbox: Hitbox) -> bool:
+        """Returns True if the hit connected (not shielded/invincible)."""
         if self._invincible_frames > 0 or self.state == PlayerState.DEAD:
-            return
+            return False
+
+        # Shield absorbs
+        if self.state == PlayerState.SHIELDING:
+            self._shield_hp -= hitbox.damage * 2.5
+            if self._shield_hp <= 0:
+                self._trigger_shield_break()
+            if hasattr(self, '_sfx_shield'):
+                self._sfx_shield()
+            return False
 
         self.damage_percent += hitbox.damage
 
-        kb        = self._compute_knockback(hitbox.damage, hitbox.base_kb)
+        kb        = self._compute_kb(hitbox.damage, hitbox.base_kb)
         angle_rad = math.radians(hitbox.kb_angle)
-        self.vx   =  math.cos(angle_rad) * kb * hitbox.owner.facing
-        self.vy   = -math.sin(angle_rad) * kb   # negative Y = upward
+        h_dir     = -hitbox.owner.facing if hitbox.reverse_kb else hitbox.owner.facing
+        self.vx   =  math.cos(angle_rad) * kb * h_dir
+        self.vy   = -math.sin(angle_rad) * kb    # negative = upward
 
-        self._hitstun_frames = max(6, int(kb * 0.65))
+        self._hitstun_frames = max(8, int(kb * 0.65))
         self.state     = PlayerState.HITSTUN
         self.on_ground = False
+        return True
+
+    def respawn(self):
+        rx, ry = self.respawn_pos
+        self.x, self.y = float(rx), float(ry)
+        self.rect.topleft = (rx, ry)
+        self.vx = self.vy = 0.0
+        self.damage_percent  = 0.0
+        self.on_ground       = False
+        self.jumps_remaining = 2
+        self._hitstun_frames = 0
+        self._platform_pass  = 0
+        self._shield_hp      = SHIELD_MAX_HP
+        self._shield_broken  = False
+        self.active_hitboxes.clear()
+        self._atk_def   = None
+        self._atk_frame = 0
+        self.pending_death = False
+        self.state = PlayerState.AIRBORNE
+        self._invincible_frames = RESPAWN_INVINCIBILITY_FRAMES
+        self._dir_streak = 0
+        self._prev_h_dir = 0
+
+    def full_reset(self):
+        """Used by Match.reset() — calls respawn then resets damage."""
+        self.respawn()
 
     def draw(self, surface: pygame.Surface, debug: bool = False):
-        # Flicker during invincibility (toggle every 4 frames)
-        if self._invincible_frames > 0 and (self._invincible_frames // 4) % 2 == 1:
-            color = (200, 200, 225)
-        else:
-            color = self.color
+        if self.state == PlayerState.DEAD and not self.pending_death:
+            return
 
-        pygame.draw.rect(surface, color, self.rect, border_radius=7)
-        self._draw_face(surface)
+        flickering = (self._invincible_frames > 0
+                      and (self._invincible_frames // 4) % 2 == 1)
+        col = (200, 200, 225) if flickering else self.color
 
-        # Hitboxes always visible; hurtbox only in debug mode
+        # Shield bubble (behind character)
+        if self.state == PlayerState.SHIELDING:
+            self._draw_shield(surface)
+
+        self._draw_body(surface, col)
+        self._draw_head(surface, col)
+
+        # Hitstun red tint overlay
+        if self.state == PlayerState.HITSTUN:
+            ov = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
+            ov.fill((255, 0, 0, 55))
+            surface.blit(ov, self.rect.topleft)
+
         if debug:
             self.hurtbox.draw(surface)
         for hb in self.active_hitboxes:
             hb.draw(surface)
 
-    # ── Private: combat ───────────────────────────────────────────────────────
+    # ── Private: input ────────────────────────────────────────────────────────
 
-    def _compute_knockback(self, damage: float, base_kb: float) -> float:
-        """
-        BrawlSmash knockback formula:
-            KB = B + ((D × P × W) / 10)
-        B = base knockback, D = attack damage,
-        P = victim's current damage %, W = victim's weight factor.
-        """
-        kb = base_kb + ((damage * self.damage_percent * self.weight) / 10.0)
-        return min(kb, 55.0)   # hard ceiling prevents escape-velocity bugs
+    def _select_attack(self, keys, c):
+        up   = keys[c['up']]
+        down = keys[c['down']]
+        left = keys[c['left']]
+        right = keys[c['right']]
+
+        if self.on_ground:
+            is_running = (self._dir_streak >= WALK_TO_RUN_FRAMES
+                          and self.state == PlayerState.RUNNING)
+            if is_running:
+                name = "dash_atk"
+            elif up:
+                name = "utilt"
+            elif down:
+                name = "dtilt"
+            elif right:
+                self.facing = 1
+                name = "ftilt"
+            elif left:
+                self.facing = -1
+                name = "ftilt"
+            else:
+                name = "jab"
+        else:
+            fwd  = (right and self.facing == 1) or (left and self.facing == -1)
+            back = (right and self.facing == -1) or (left and self.facing == 1)
+            if up:
+                name = "uair"
+            elif down:
+                name = "dair"
+            elif back:
+                name = "bair"
+            elif fwd:
+                name = "fair"
+            else:
+                name = "nair"
+
+        self._start_attack(name)
 
     def _start_attack(self, name: str):
         atk = ATTACK_LIBRARY.get(name)
@@ -244,13 +398,29 @@ class Player:
         self._atk_frame = 0
         self.state = PlayerState.ATTACKING if self.on_ground else PlayerState.AIR_ATTACK
 
+    # ── Private: combat ───────────────────────────────────────────────────────
+
+    def _compute_kb(self, damage: float, base_kb: float) -> float:
+        """BrawlSmash knockback: KB = B + ((D × P × W) / 10)"""
+        return min(base_kb + (damage * self.damage_percent * self.weight) / 10.0, 55.0)
+
+    def _trigger_shield_break(self):
+        self._shield_hp    = 0.0
+        self._shield_broken = True
+        self.vy            = -18.0
+        self.vx            = 0.0
+        self._hitstun_frames = SHIELD_BREAK_STUN
+        self.state         = PlayerState.HITSTUN
+        self.on_ground     = False
+        if hasattr(self, '_sfx_shield_break'):
+            self._sfx_shield_break()
+
     def _tick_attack(self):
         if self._atk_def is None:
             return
         atk = self._atk_def
         self._atk_frame += 1
 
-        # Spawn hitbox on the first active frame
         if self._atk_frame == atk.startup + 1:
             self.active_hitboxes.append(Hitbox(
                 owner=self,
@@ -262,6 +432,7 @@ class Player:
                 base_kb=atk.base_kb,
                 kb_angle=atk.kb_angle,
                 duration=atk.active,
+                reverse_kb=atk.reverse_kb,
             ))
 
         if self._atk_frame >= atk.total_frames:
@@ -271,51 +442,57 @@ class Player:
     # ── Private: physics ──────────────────────────────────────────────────────
 
     def _update_physics(self, platforms):
-        # Gravity
         if not self.on_ground:
             self.vy = min(self.vy + GRAVITY, MAX_FALL_SPEED)
 
-        # Friction (horizontal) — hitstun uses very slow decay to preserve knockback arc
         if self.state == PlayerState.HITSTUN:
             self.vx *= HITSTUN_FRICTION
+        elif self.state == PlayerState.SHIELDING:
+            self.vx *= 0.60   # near-stop while shielding
         elif self.on_ground:
             self.vx *= GROUND_FRICTION
         else:
             self.vx *= AIR_FRICTION
 
-        # Move X, then Y separately for clean collision resolution
+        # X movement
         self.x += self.vx
         self.rect.x = int(self.x)
 
-        old_bottom = self.rect.bottom
-        self.y += self.vy
-        self.rect.y = int(self.y)
-
+        # Y movement + collision
+        old_bottom     = self.rect.bottom
+        self.y        += self.vy
+        self.rect.y    = int(self.y)
         self.on_ground = False
-        self._resolve_platforms(platforms, old_bottom)
+
+        if self._platform_pass > 0:
+            self._platform_pass -= 1
+        else:
+            self._resolve_platforms(platforms, old_bottom)
+
+        # Restore subpixel y if snapped
+        if self.on_ground:
+            self.y = float(self.rect.y)
 
     def _resolve_platforms(self, platforms, old_bottom: int):
-        for platform in platforms:
-            # Passthrough condition: player was above platform top last frame,
-            # is falling (vy >= 0), and now overlaps the platform rect.
+        for plat in platforms:
             if not (
                 self.vy >= 0
-                and old_bottom <= platform.rect.top + 2
-                and self.rect.bottom > platform.rect.top
-                and self.rect.right  > platform.rect.left
-                and self.rect.left   < platform.rect.right
+                and old_bottom <= plat.rect.top + 2
+                and self.rect.bottom > plat.rect.top
+                and self.rect.right  > plat.rect.left
+                and self.rect.left   < plat.rect.right
             ):
                 continue
-            self.rect.bottom = platform.rect.top
+            self.rect.bottom = plat.rect.top
             self.y           = float(self.rect.y)
             self.vy          = 0.0
             self.on_ground   = True
             self.jumps_remaining = 2
+            self._shield_broken  = False   # reset on landing
 
     # ── Private: update passes ────────────────────────────────────────────────
 
     def _update_combat(self):
-        # Expire dead hitboxes
         self.active_hitboxes = [hb for hb in self.active_hitboxes if hb.active]
         for hb in self.active_hitboxes:
             hb.update()
@@ -325,29 +502,38 @@ class Player:
 
         if self.state == PlayerState.HITSTUN:
             self._hitstun_frames -= 1
-            if self._hitstun_frames < 0:
-                self._hitstun_frames = 0
+            self._hitstun_frames = max(0, self._hitstun_frames)
 
         if self._invincible_frames > 0:
             self._invincible_frames -= 1
+
+        # Shield regeneration when not shielding
+        if self.state != PlayerState.SHIELDING and not self._shield_broken:
+            self._shield_hp = min(SHIELD_MAX_HP, self._shield_hp + SHIELD_REGEN)
 
     def _update_state(self):
         if self.state == PlayerState.DEAD:
             return
 
-        # Stay in attack until animation completes
         if self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK):
             if self._atk_def is not None:
-                return
+                return   # still animating
 
-        # Stay in hitstun until frames expire
         if self.state == PlayerState.HITSTUN:
             if self._hitstun_frames > 0:
                 return
 
-        # Derive state from physics
+        if self.state == PlayerState.SHIELDING:
+            return   # released shield → IDLE set by handle_input
+
         if self.on_ground:
-            self.state = PlayerState.WALKING if abs(self.vx) > 0.3 else PlayerState.IDLE
+            running = (self._dir_streak >= WALK_TO_RUN_FRAMES and abs(self.vx) > 0.3)
+            if running:
+                self.state = PlayerState.RUNNING
+            elif abs(self.vx) > 0.3:
+                self.state = PlayerState.WALKING
+            else:
+                self.state = PlayerState.IDLE
         else:
             self.state = PlayerState.AIRBORNE
 
@@ -358,29 +544,47 @@ class Player:
             self.rect.y      < BLAST_TOP    or
             self.rect.bottom > BLAST_BOTTOM
         ):
-            self._respawn()
+            self.state         = PlayerState.DEAD
+            self.pending_death = True
+            self.active_hitboxes.clear()
 
-    def _respawn(self):
-        rx, ry = self.respawn_pos
-        self.x, self.y = float(rx), float(ry)
-        self.rect.topleft = (rx, ry)
-        self.vx = self.vy = 0.0
-        self.damage_percent = 0.0
-        self.on_ground      = False
-        self.jumps_remaining = 2
-        self._hitstun_frames = 0
-        self.active_hitboxes.clear()
-        self._atk_def   = None
-        self._atk_frame = 0
-        self.state = PlayerState.AIRBORNE
-        self._invincible_frames = RESPAWN_INVINCIBILITY_FRAMES
+    # ── Private: draw helpers ─────────────────────────────────────────────────
 
-    # ── Private: visuals ──────────────────────────────────────────────────────
+    def _draw_body(self, surface: pygame.Surface, color: tuple):
+        body = pygame.Rect(self.rect.x + 7, self.rect.y + 26,
+                           self.rect.width - 14, self.rect.height - 26)
+        pygame.draw.rect(surface, color, body, border_radius=6)
+        dark = tuple(max(0, c - 45) for c in color)
+        pygame.draw.rect(surface, dark, body, 2, border_radius=6)
 
-    def _draw_face(self, surface: pygame.Surface):
-        """Simple eye indicator for facing direction."""
-        eye_x = self.rect.centerx + 14 * self.facing
-        eye_y = self.rect.top + 18
-        pygame.draw.circle(surface, (255, 255, 255), (eye_x, eye_y), 6)
-        pygame.draw.circle(surface, (20, 20, 20),
-                           (eye_x + 2 * self.facing, eye_y), 3)
+        # Legs
+        leg_y = self.rect.bottom - 8
+        leg_w = 10
+        for off in (-9, 9):
+            leg = pygame.Rect(self.rect.centerx + off - leg_w // 2, leg_y, leg_w, 8)
+            pygame.draw.rect(surface, dark, leg, border_radius=4)
+
+    def _draw_head(self, surface: pygame.Surface, color: tuple):
+        cx   = self.rect.centerx
+        cy   = self.rect.y + 14
+        dark = tuple(max(0, c - 45) for c in color)
+        pygame.draw.circle(surface, color, (cx, cy), 15)
+        pygame.draw.circle(surface, dark,  (cx, cy), 15, 2)
+
+        # Eye
+        ex = cx + 8 * self.facing
+        ey = cy - 2
+        pygame.draw.circle(surface, (255, 255, 255), (ex, ey), 5)
+        pygame.draw.circle(surface, (20, 20, 20), (ex + 2 * self.facing, ey), 3)
+
+    def _draw_shield(self, surface: pygame.Surface):
+        ratio  = max(0.1, self._shield_hp / SHIELD_MAX_HP)
+        radius = int(36 * ratio + 6)
+        cx, cy = self.rect.center
+        ov = pygame.Surface((radius * 2 + 4, radius * 2 + 4), pygame.SRCALPHA)
+        alpha  = int(180 * ratio)
+        pygame.draw.circle(ov, (100, 180, 255, alpha),
+                           (radius + 2, radius + 2), radius)
+        pygame.draw.circle(ov, (180, 220, 255, min(255, alpha + 60)),
+                           (radius + 2, radius + 2), radius, 3)
+        surface.blit(ov, (cx - radius - 2, cy - radius - 2))

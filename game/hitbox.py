@@ -3,45 +3,42 @@ import pygame
 
 class Hitbox:
     """
-    Active hitbox emitted by a player during an attack.
-    Position is computed each frame relative to the owner's center + facing direction,
-    so the box tracks the character correctly even during movement.
+    Active hitbox emitted during an attack.
+    reverse_kb = True inverts the horizontal knockback direction (for back aerials).
     """
 
     def __init__(
         self,
         owner,
-        offset_x: int,   # horizontal offset from center, positive = in front
-        offset_y: int,   # vertical offset from center, positive = downward
+        offset_x: int,
+        offset_y: int,
         width: int,
         height: int,
         damage: float,
-        base_kb: float,  # B in the knockback formula
-        kb_angle: float, # degrees: 0 = right, 90 = straight up
-        duration: int,   # frames the hitbox stays active
+        base_kb: float,
+        kb_angle: float,
+        duration: int,
+        reverse_kb: bool = False,
     ):
-        self.owner     = owner
-        self.offset_x  = offset_x
-        self.offset_y  = offset_y
-        self.width     = width
-        self.height    = height
-        self.damage    = damage
-        self.base_kb   = base_kb
-        self.kb_angle  = kb_angle
-        self.duration  = duration
-        self._frame    = 0
-        self.active    = True
-        self.hit_targets: set[int] = set()   # ids of targets already hit this swing
+        self.owner      = owner
+        self.offset_x   = offset_x
+        self.offset_y   = offset_y
+        self.width      = width
+        self.height     = height
+        self.damage     = damage
+        self.base_kb    = base_kb
+        self.kb_angle   = kb_angle
+        self.duration   = duration
+        self.reverse_kb = reverse_kb
+        self._frame     = 0
+        self.active     = True
+        self.hit_targets: set[int] = set()
 
     def get_rect(self) -> pygame.Rect:
         cx = self.owner.rect.centerx + int(self.offset_x * self.owner.facing)
         cy = self.owner.rect.centery + self.offset_y
-        return pygame.Rect(
-            cx - self.width  // 2,
-            cy - self.height // 2,
-            self.width,
-            self.height,
-        )
+        return pygame.Rect(cx - self.width // 2, cy - self.height // 2,
+                           self.width, self.height)
 
     def update(self):
         self._frame += 1
@@ -57,10 +54,7 @@ class Hitbox:
 
 
 class Hurtbox:
-    """
-    Passive collision volume that receives damage.
-    Slightly inset from the player rect to prevent edge-pixel false positives.
-    """
+    """Passive collision volume that receives damage (slightly inset from player rect)."""
 
     def __init__(self, owner):
         self.owner = owner

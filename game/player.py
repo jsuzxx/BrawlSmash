@@ -17,54 +17,69 @@ from game.constants import (
 from game.hitbox import Hitbox, Hurtbox
 
 
+# ── Constants ─────────────────────────────────────────────────────────────────
+
+SHORT_HOP_WINDOW  = 5       # frames after ground jump where release = short hop
+SHORT_HOP_RATIO   = 0.58    # short hop is 58% of full jump height
+
+DODGE_SPEED       = 11.0
+DODGE_STARTUP     = 3       # frames before i-frames begin
+DODGE_IFRAMES     = 12      # invincibility window
+DODGE_ENDLAG      = 10      # recovery frames after i-frames
+DODGE_TOTAL       = DODGE_STARTUP + DODGE_IFRAMES + DODGE_ENDLAG
+DODGE_COOLDOWN    = 55      # frames before can dodge again
+
+DI_MAX_ANGLE_DEG  = 25.0    # max trajectory deviation from Directional Influence
+
+HITLAG_PER_DMG    = 0.4     # hitlag frames = damage × this (clamped 2–6)
+HITLAG_MIN        = 2
+HITLAG_MAX        = 6
+
+
 # ── State machine ─────────────────────────────────────────────────────────────
 
 class PlayerState(Enum):
-    IDLE       = auto()
-    WALKING    = auto()
-    RUNNING    = auto()
-    AIRBORNE   = auto()
-    ATTACKING  = auto()
-    AIR_ATTACK = auto()
-    SHIELDING  = auto()
-    HITSTUN    = auto()
-    DEAD       = auto()
+    IDLE        = auto()
+    WALKING     = auto()
+    RUNNING     = auto()
+    AIRBORNE    = auto()
+    ATTACKING   = auto()
+    AIR_ATTACK  = auto()
+    AIR_DODGING = auto()   # Brawlhalla-style directional air dodge
+    SHIELDING   = auto()
+    HITSTUN     = auto()
+    DEAD        = auto()
 
 
 # ── Attack frame data ─────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class AttackDef:
-    """Frame data for one attack. All timings in frames (1/60 s)."""
     name:         str
-    startup:      int     # frames before hitbox appears
-    active:       int     # frames hitbox is live
-    recovery:     int     # frames after hitbox (no action allowed)
-    hb_offset_x:  int     # hitbox center X relative to owner (×facing)
-    hb_offset_y:  int     # hitbox center Y relative to owner center
+    startup:      int
+    active:       int
+    recovery:     int
+    hb_offset_x:  int
+    hb_offset_y:  int
     hb_w:         int
     hb_h:         int
     damage:       float
-    base_kb:      float   # B in KB = B + (D×P×W/10)
-    kb_angle:     float   # degrees: 0=right, 90=up, 270=down
-    reverse_kb:   bool  = False   # invert horizontal KB direction (bair)
-    combo_follow: str   = ""      # name of attack that combos from this one
-    combo_window: int   = 0       # recovery frames where combo input is valid
+    base_kb:      float
+    kb_angle:     float
+    reverse_kb:   bool = False
+    combo_follow: str  = ""
+    combo_window: int  = 0
 
     @property
     def total_frames(self) -> int:
         return self.startup + self.active + self.recovery
 
 
-# ── Attack library ────────────────────────────────────────────────────────────
-#
-# LIGHT attacks  (key: 'light')  — fast, combo-able, low KB
-# HEAVY attacks  (key: 'heavy')  — slow, standalone, kills stocks
-#
+# ── Attack library (20 moves: 12 light + 8 heavy) ─────────────────────────────
+
 ATTACK_LIBRARY: dict[str, AttackDef] = {
 
     # ── Ground lights ─────────────────────────────────────────────────────────
-    # Jab 3-hit combo: jab1 → jab2 → jab3
     "jab1": AttackDef(
         "jab1", startup=3, active=4, recovery=8,
         hb_offset_x=42, hb_offset_y=0, hb_w=46, hb_h=34,
@@ -74,7 +89,7 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
     "jab2": AttackDef(
         "jab2", startup=3, active=4, recovery=10,
         hb_offset_x=44, hb_offset_y=-5, hb_w=44, hb_h=32,
-        damage=3.5, base_kb=2.5, kb_angle=40,
+        damage=3.5, base_kb=2.5, kb_angle=42,
         combo_follow="jab3", combo_window=14,
     ),
     "jab3": AttackDef(
@@ -82,30 +97,22 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
         hb_offset_x=46, hb_offset_y=0, hb_w=50, hb_h=38,
         damage=7.0, base_kb=7.0, kb_angle=38,
     ),
-
-    # Forward tilt (hold → + light, ground) — chains into up-tilt
     "ftilt": AttackDef(
         "ftilt", startup=7, active=5, recovery=12,
         hb_offset_x=52, hb_offset_y=-4, hb_w=56, hb_h=40,
         damage=8.0, base_kb=6.5, kb_angle=36,
         combo_follow="utilt", combo_window=10,
     ),
-
-    # Up tilt (hold ↑ + light, ground)
     "utilt": AttackDef(
         "utilt", startup=5, active=5, recovery=12,
         hb_offset_x=0, hb_offset_y=-52, hb_w=44, hb_h=56,
         damage=9.0, base_kb=9.5, kb_angle=88,
     ),
-
-    # Down tilt (hold ↓ + light, ground)
     "dtilt": AttackDef(
         "dtilt", startup=5, active=7, recovery=13,
         hb_offset_x=34, hb_offset_y=24, hb_w=58, hb_h=34,
         damage=7.0, base_kb=6.0, kb_angle=28,
     ),
-
-    # Dash light (light while running, ground)
     "dash_l": AttackDef(
         "dash_l", startup=4, active=8, recovery=14,
         hb_offset_x=50, hb_offset_y=-6, hb_w=58, hb_h=48,
@@ -114,37 +121,28 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
     ),
 
     # ── Aerial lights ─────────────────────────────────────────────────────────
-    # Neutral air (no direction, air)  — wide hitbox around body
     "nair": AttackDef(
         "nair", startup=4, active=10, recovery=7,
         hb_offset_x=0, hb_offset_y=0, hb_w=62, hb_h=66,
         damage=6.0, base_kb=5.5, kb_angle=45,
         combo_follow="fair", combo_window=12,
     ),
-
-    # Forward air (hold → + light, air)
     "fair": AttackDef(
         "fair", startup=6, active=6, recovery=13,
         hb_offset_x=50, hb_offset_y=5, hb_w=54, hb_h=44,
         damage=9.0, base_kb=7.5, kb_angle=38,
     ),
-
-    # Back air (hold ← (opposite facing) + light, air)  — reverse KB
     "bair": AttackDef(
         "bair", startup=5, active=7, recovery=11,
         hb_offset_x=-50, hb_offset_y=0, hb_w=52, hb_h=42,
         damage=10.0, base_kb=8.5, kb_angle=42,
         reverse_kb=True,
     ),
-
-    # Up air (hold ↑ + light, air)
     "uair": AttackDef(
         "uair", startup=5, active=6, recovery=14,
         hb_offset_x=0, hb_offset_y=-54, hb_w=46, hb_h=56,
         damage=9.0, base_kb=9.5, kb_angle=88,
     ),
-
-    # Down air light (hold ↓ + light, air)  — weak downward
     "dair_l": AttackDef(
         "dair_l", startup=8, active=6, recovery=14,
         hb_offset_x=0, hb_offset_y=44, hb_w=44, hb_h=36,
@@ -152,35 +150,26 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
     ),
 
     # ── Ground heavies ────────────────────────────────────────────────────────
-    # Neutral heavy (no direction + heavy, ground)
     "heavy_n": AttackDef(
         "heavy_n", startup=16, active=5, recovery=20,
         hb_offset_x=48, hb_offset_y=-2, hb_w=60, hb_h=52,
         damage=18.0, base_kb=14.0, kb_angle=40,
     ),
-
-    # Forward heavy (hold → + heavy, ground)
     "heavy_f": AttackDef(
         "heavy_f", startup=18, active=4, recovery=24,
         hb_offset_x=56, hb_offset_y=-4, hb_w=66, hb_h=50,
         damage=22.0, base_kb=17.0, kb_angle=36,
     ),
-
-    # Up heavy (hold ↑ + heavy, ground) — vertical launcher
     "heavy_u": AttackDef(
         "heavy_u", startup=14, active=5, recovery=22,
         hb_offset_x=0, hb_offset_y=-56, hb_w=48, hb_h=60,
         damage=16.0, base_kb=15.0, kb_angle=90,
     ),
-
-    # Down heavy (hold ↓ + heavy, ground) — low spike
     "heavy_d": AttackDef(
         "heavy_d", startup=12, active=6, recovery=20,
         hb_offset_x=36, hb_offset_y=26, hb_w=64, hb_h=38,
         damage=15.0, base_kb=11.0, kb_angle=25,
     ),
-
-    # Dash heavy (heavy while running, ground)
     "dash_h": AttackDef(
         "dash_h", startup=8, active=6, recovery=22,
         hb_offset_x=52, hb_offset_y=-8, hb_w=62, hb_h=54,
@@ -188,21 +177,16 @@ ATTACK_LIBRARY: dict[str, AttackDef] = {
     ),
 
     # ── Aerial heavies ────────────────────────────────────────────────────────
-    # Down air heavy — meteor spike
     "dair_h": AttackDef(
         "dair_h", startup=14, active=4, recovery=22,
         hb_offset_x=0, hb_offset_y=46, hb_w=46, hb_h=42,
         damage=20.0, base_kb=13.0, kb_angle=270,
     ),
-
-    # Forward air heavy — powerful forward
     "fair_h": AttackDef(
         "fair_h", startup=14, active=5, recovery=20,
         hb_offset_x=52, hb_offset_y=4, hb_w=60, hb_h=50,
         damage=18.0, base_kb=14.0, kb_angle=36,
     ),
-
-    # Up air heavy — powerful vertical
     "uair_h": AttackDef(
         "uair_h", startup=12, active=5, recovery=22,
         hb_offset_x=0, hb_offset_y=-56, hb_w=50, hb_h=60,
@@ -227,7 +211,7 @@ class Player:
         self.color       = color
         self.weight      = weight
         self.respawn_pos = respawn_pos or (x, y)
-        self.controls    = controls   # must have: left,right,up,down,jump,light,heavy,shield
+        self.controls    = controls   # keys: left,right,up,down,jump,light,heavy,shield
 
         self.x = float(x)
         self.y = float(y)
@@ -239,7 +223,7 @@ class Player:
 
         self.on_ground       = False
         self.jumps_remaining = 2
-        self.just_landed     = False   # True for exactly 1 frame after landing
+        self.just_landed     = False
 
         self.damage_percent   = 0.0
         self.hurtbox          = Hurtbox(self)
@@ -249,9 +233,23 @@ class Player:
         self._atk_def:   Optional[AttackDef] = None
         self._atk_frame: int = 0
 
-        # Combo system
-        self._combo_next:      str = ""   # attack that can follow current one
-        self._combo_remaining: int = 0    # frames left to input combo follow-up
+        # Combo
+        self._combo_next:      str = ""
+        self._combo_remaining: int = 0
+
+        # ── NEW: Hitlag ────────────────────────────────────────────────────────
+        # Both attacker and defender freeze for hitlag_frames when a hit lands.
+        self.hitlag_frames: int = 0
+
+        # ── NEW: Air dodge ─────────────────────────────────────────────────────
+        self._dodge_frame:    int = 0
+        self._dodge_cooldown: int = 0
+        self._dodge_vx:     float = 0.0
+        self._dodge_vy:     float = 0.0
+
+        # ── NEW: Short hop ────────────────────────────────────────────────────
+        # Window of frames after ground jump where releasing the key = short hop
+        self._shorthop_window: int = 0
 
         # Timers
         self._hitstun_frames    = 0
@@ -271,34 +269,52 @@ class Player:
 
         self.state = PlayerState.AIRBORNE
 
-        # Previous key edge-detection
         self._prev: dict[int, bool] = {}
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def handle_input(self, keys):
+        # During hitlag: freeze all input
+        if self.hitlag_frames > 0:
+            return
+
         c = self.controls
 
         def just(key) -> bool:
             return bool(keys[key]) and not self._prev.get(key, False)
 
+        def released(key) -> bool:
+            return not bool(keys[key]) and self._prev.get(key, False)
+
         jump_jp   = just(c['jump'])
         light_jp  = just(c['light'])
         heavy_jp  = just(c['heavy'])
         down_jp   = just(c['down'])
+        shield_jp = just(c['shield'])
         shield_held = bool(keys[c['shield']])
+        jump_released = released(c['jump'])
 
         for k in c.values():
             self._prev[k] = bool(keys[k])
 
-        blocked   = self.state in (PlayerState.HITSTUN, PlayerState.DEAD)
+        blocked   = self.state in (PlayerState.HITSTUN, PlayerState.DEAD,
+                                   PlayerState.AIR_DODGING)
         in_attack = self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK)
+
+        # ── Short hop check (runs even when "blocked") ────────────────────────
+        if self._shorthop_window > 0:
+            if jump_released:
+                # Released within window → compress jump
+                self.vy = min(self.vy, JUMP_FORCE * SHORT_HOP_RATIO)
+                self._shorthop_window = 0
+            else:
+                self._shorthop_window -= 1
 
         if blocked:
             return
 
-        # ── Shield ───────────────────────────────────────────────────────────
-        if shield_held and self.on_ground and not in_attack and not self._shield_broken:
+        # ── Shield (ground only) / Air dodge (air only) ───────────────────────
+        if self.on_ground and shield_held and not in_attack and not self._shield_broken:
             self.state    = PlayerState.SHIELDING
             self._shield_hp = max(0.0, self._shield_hp - SHIELD_DEPLETE)
             if self._shield_hp <= 0:
@@ -306,6 +322,11 @@ class Player:
             return
         elif self.state == PlayerState.SHIELDING:
             self.state = PlayerState.IDLE
+
+        # Air dodge — Brawlhalla style
+        if shield_jp and not self.on_ground and self._dodge_cooldown == 0:
+            self._start_air_dodge(keys, c)
+            return
 
         # ── Horizontal movement ───────────────────────────────────────────────
         if not in_attack:
@@ -340,22 +361,23 @@ class Player:
             elif self.on_ground:
                 self._platform_pass = PLATFORM_PASS_FRAMES
 
-        # ── Jump ──────────────────────────────────────────────────────────────
+        # ── Jump (short hop aware) ─────────────────────────────────────────────
         jumped = False
         if jump_jp and self.jumps_remaining > 0:
-            is_dbl    = self.jumps_remaining < 2
-            self.vy   = DOUBLE_JUMP_FORCE if is_dbl else JUMP_FORCE
+            is_dbl = self.jumps_remaining < 2
+            self.vy = DOUBLE_JUMP_FORCE if is_dbl else JUMP_FORCE
             self.jumps_remaining -= 1
             self.on_ground = False
             self._platform_pass = 0
             jumped = True
+            if not is_dbl:
+                self._shorthop_window = SHORT_HOP_WINDOW  # ground jump only
             if hasattr(self, '_sfx_jump'):
                 self._sfx_jump(is_dbl)
 
         # ── Combo cancel window ───────────────────────────────────────────────
         in_recovery = (
-            in_attack
-            and self._atk_def is not None
+            in_attack and self._atk_def is not None
             and self._atk_frame > self._atk_def.startup + self._atk_def.active
         )
         can_combo = bool(self._combo_next) and self._combo_remaining > 0 and in_recovery
@@ -374,6 +396,11 @@ class Player:
             self._select_attack(keys, c, heavy=True)
 
     def update(self, platforms):
+        # Hitlag freeze — skip ALL updates except countdown
+        if self.hitlag_frames > 0:
+            self.hitlag_frames -= 1
+            return
+
         prev_ground = self.on_ground
         self._update_physics(platforms)
         self.just_landed = self.on_ground and not prev_ground
@@ -381,9 +408,17 @@ class Player:
         self._update_state()
         self._check_blast_zones()
 
-    def receive_hit(self, hitbox: Hitbox) -> bool:
-        """Returns True if hit connected (not shielded / invincible)."""
+    def receive_hit(self, hitbox: Hitbox, keys=None) -> bool:
+        """
+        Apply damage + knockback. Returns True if hit connected.
+        Optional `keys` enables Directional Influence (DI).
+        """
         if self._invincible_frames > 0 or self.state == PlayerState.DEAD:
+            return False
+
+        # Air-dodge i-frame window
+        if (self.state == PlayerState.AIR_DODGING
+                and DODGE_STARTUP < self._dodge_frame <= DODGE_STARTUP + DODGE_IFRAMES):
             return False
 
         if self.state == PlayerState.SHIELDING:
@@ -395,15 +430,25 @@ class Player:
             return False
 
         self.damage_percent += hitbox.damage
+
         kb        = self._compute_kb(hitbox.damage, hitbox.base_kb)
         angle_rad = math.radians(hitbox.kb_angle)
         h_dir     = -hitbox.owner.facing if hitbox.reverse_kb else hitbox.owner.facing
         self.vx   =  math.cos(angle_rad) * kb * h_dir
         self.vy   = -math.sin(angle_rad) * kb
 
+        # ── DI: rotate knockback vector based on held direction ────────────────
+        if keys is not None:
+            self._apply_di(keys)
+
         self._hitstun_frames = max(8, int(kb * 0.65))
         self.state     = PlayerState.HITSTUN
         self.on_ground = False
+
+        # Hitlag: freeze both defender and attacker
+        lag = max(HITLAG_MIN, min(HITLAG_MAX, int(hitbox.damage * HITLAG_PER_DMG)))
+        self.hitlag_frames          = lag
+        hitbox.owner.hitlag_frames  = lag
         return True
 
     def respawn(self):
@@ -411,23 +456,27 @@ class Player:
         self.x, self.y = float(rx), float(ry)
         self.rect.topleft = (rx, ry)
         self.vx = self.vy = 0.0
-        self.damage_percent  = 0.0
-        self.on_ground       = False
-        self.jumps_remaining = 2
-        self._hitstun_frames = 0
-        self._platform_pass  = 0
-        self._shield_hp      = SHIELD_MAX_HP
-        self._shield_broken  = False
+        self.damage_percent   = 0.0
+        self.on_ground        = False
+        self.jumps_remaining  = 2
+        self._hitstun_frames  = 0
+        self._platform_pass   = 0
+        self._shield_hp       = SHIELD_MAX_HP
+        self._shield_broken   = False
+        self.hitlag_frames    = 0
+        self._dodge_frame     = 0
+        self._dodge_cooldown  = 0
+        self._shorthop_window = 0
         self.active_hitboxes.clear()
-        self._atk_def   = None
-        self._atk_frame = 0
+        self._atk_def         = None
+        self._atk_frame       = 0
         self._combo_next      = ""
         self._combo_remaining = 0
-        self.pending_death = False
-        self.state = PlayerState.AIRBORNE
+        self.pending_death    = False
+        self.state            = PlayerState.AIRBORNE
         self._invincible_frames = RESPAWN_INVINCIBILITY_FRAMES
-        self._dir_streak = 0
-        self._prev_h_dir = 0
+        self._dir_streak      = 0
+        self._prev_h_dir      = 0
 
     def full_reset(self):
         self.respawn()
@@ -438,7 +487,22 @@ class Player:
 
         flickering = (self._invincible_frames > 0
                       and (self._invincible_frames // 4) % 2 == 1)
-        col = (200, 200, 225) if flickering else self.color
+
+        # Hitlag: white flash on both attacker and defender
+        if self.hitlag_frames > 0:
+            col = (255, 255, 255)
+        elif flickering:
+            col = (200, 200, 225)
+        else:
+            col = self.color
+
+        # Air dodge trail (ghost images handled externally via just_dodging property)
+        if self.state == PlayerState.AIR_DODGING:
+            i_active = DODGE_STARTUP < self._dodge_frame <= DODGE_STARTUP + DODGE_IFRAMES
+            if i_active:
+                # Cyan tint during i-frames
+                col = tuple(min(255, int(c * 0.4 + 0.6 * 200)) for c in self.color)
+                col = (col[0], int(col[1] * 0.7 + 0.3 * 255), int(col[2] * 0.7 + 0.3 * 255))
 
         if self.state == PlayerState.SHIELDING:
             self._draw_shield(surface)
@@ -446,7 +510,7 @@ class Player:
         self._draw_body(surface, col)
         self._draw_head(surface, col)
 
-        if self.state == PlayerState.HITSTUN:
+        if self.state == PlayerState.HITSTUN and self.hitlag_frames == 0:
             ov = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
             ov.fill((255, 0, 0, 55))
             surface.blit(ov, self.rect.topleft)
@@ -456,7 +520,24 @@ class Player:
         for hb in self.active_hitboxes:
             hb.draw(surface)
 
-    # ── Private: input ────────────────────────────────────────────────────────
+    @property
+    def just_dodging(self) -> bool:
+        return self.state == PlayerState.AIR_DODGING
+
+    # ── Private: input helpers ────────────────────────────────────────────────
+
+    def _start_air_dodge(self, keys, c):
+        h = (-1 if keys[c['left']] else (1 if keys[c['right']] else 0))
+        v = (-1 if keys[c['up']]  else (1 if keys[c['down']]  else 0))
+        if h == 0 and v == 0:
+            h = self.facing   # default: dodge in facing direction
+
+        length = math.sqrt(h * h + v * v)
+        self._dodge_vx    = (h / length) * DODGE_SPEED
+        self._dodge_vy    = (v / length) * DODGE_SPEED
+        self._dodge_frame = 0
+        self._dodge_cooldown = 0
+        self.state = PlayerState.AIR_DODGING
 
     def _select_attack(self, keys, c, heavy: bool):
         up    = keys[c['up']]
@@ -468,56 +549,35 @@ class Player:
             is_running = (self._dir_streak >= WALK_TO_RUN_FRAMES
                           and self.state == PlayerState.RUNNING)
             if heavy:
-                if is_running:
-                    name = "dash_h"
-                elif up:
-                    name = "heavy_u"
-                elif down:
-                    name = "heavy_d"
-                elif left or right:
-                    if right:
-                        self.facing = 1
-                    else:
-                        self.facing = -1
+                if is_running:              name = "dash_h"
+                elif up:                    name = "heavy_u"
+                elif down:                  name = "heavy_d"
+                elif right or left:
+                    self.facing = 1 if right else -1
                     name = "heavy_f"
-                else:
-                    name = "heavy_n"
+                else:                       name = "heavy_n"
             else:
-                if is_running:
-                    name = "dash_l"
-                elif up:
-                    name = "utilt"
-                elif down:
-                    name = "dtilt"
+                if is_running:              name = "dash_l"
+                elif up:                    name = "utilt"
+                elif down:                  name = "dtilt"
                 elif right:
-                    self.facing = 1
-                    name = "ftilt"
+                    self.facing = 1;        name = "ftilt"
                 elif left:
-                    self.facing = -1
-                    name = "ftilt"
-                else:
-                    name = "jab1"
+                    self.facing = -1;       name = "ftilt"
+                else:                       name = "jab1"
         else:
-            fwd  = (right and self.facing == 1) or (left and self.facing == -1)
-            back = (right and self.facing == -1) or (left and self.facing == 1)
+            fwd  = (right and self.facing == 1)  or (left  and self.facing == -1)
+            back = (right and self.facing == -1) or (left  and self.facing == 1)
             if heavy:
-                if up:
-                    name = "uair_h"
-                elif down:
-                    name = "dair_h"
-                else:
-                    name = "fair_h"
+                if up:         name = "uair_h"
+                elif down:     name = "dair_h"
+                else:          name = "fair_h"
             else:
-                if up:
-                    name = "uair"
-                elif down:
-                    name = "dair_l"
-                elif back:
-                    name = "bair"
-                elif fwd:
-                    name = "fair"
-                else:
-                    name = "nair"
+                if up:         name = "uair"
+                elif down:     name = "dair_l"
+                elif back:     name = "bair"
+                elif fwd:      name = "fair"
+                else:          name = "nair"
 
         self._start_attack(name)
 
@@ -532,8 +592,32 @@ class Player:
     # ── Private: combat ───────────────────────────────────────────────────────
 
     def _compute_kb(self, damage: float, base_kb: float) -> float:
-        """KB = B + ((D × P × W) / 10), hard ceiling at 55."""
+        """KB = B + ((D × P × W) / 10), ceiling at 55."""
         return min(base_kb + (damage * self.damage_percent * self.weight) / 10.0, 55.0)
+
+    def _apply_di(self, keys):
+        """Directional Influence: rotate KB vector by up to DI_MAX_ANGLE_DEG."""
+        c = self.controls
+        di_x = (-1 if keys[c['left']] else (1 if keys[c['right']] else 0))
+        di_y = (-1 if keys[c['up']]   else (1 if keys[c['down']]   else 0))
+        if di_x == 0 and di_y == 0:
+            return
+
+        speed = math.sqrt(self.vx ** 2 + self.vy ** 2)
+        if speed < 0.001:
+            return
+
+        cur_angle = math.atan2(-self.vy, self.vx)
+        di_angle  = math.atan2(-di_y, di_x)
+        diff      = di_angle - cur_angle
+        while diff >  math.pi: diff -= 2 * math.pi
+        while diff < -math.pi: diff += 2 * math.pi
+
+        max_rot   = math.radians(DI_MAX_ANGLE_DEG)
+        rotation  = max(-max_rot, min(max_rot, diff * 0.35))
+        new_angle = cur_angle + rotation
+        self.vx   =  math.cos(new_angle) * speed
+        self.vy   = -math.sin(new_angle) * speed
 
     def _trigger_shield_break(self):
         self._shield_hp     = 0.0
@@ -552,36 +636,63 @@ class Player:
         atk = self._atk_def
         self._atk_frame += 1
 
-        # Spawn hitbox on first active frame
         if self._atk_frame == atk.startup + 1:
             self.active_hitboxes.append(Hitbox(
                 owner=self,
-                offset_x=atk.hb_offset_x,
-                offset_y=atk.hb_offset_y,
-                width=atk.hb_w,
-                height=atk.hb_h,
-                damage=atk.damage,
-                base_kb=atk.base_kb,
-                kb_angle=atk.kb_angle,
-                duration=atk.active,
+                offset_x=atk.hb_offset_x, offset_y=atk.hb_offset_y,
+                width=atk.hb_w, height=atk.hb_h,
+                damage=atk.damage, base_kb=atk.base_kb,
+                kb_angle=atk.kb_angle, duration=atk.active,
                 reverse_kb=atk.reverse_kb,
             ))
 
-        # Open combo window at start of recovery phase
+        # Open combo window at start of recovery
         if (self._atk_frame == atk.startup + atk.active + 1
                 and atk.combo_follow and atk.combo_window > 0):
             self._combo_next      = atk.combo_follow
             self._combo_remaining = min(atk.combo_window, atk.recovery)
 
-        # End attack
         if self._atk_frame >= atk.total_frames:
             self._atk_def   = None
             self._atk_frame = 0
 
+    def _tick_air_dodge(self):
+        self._dodge_frame += 1
+        if self._dodge_frame <= DODGE_STARTUP:
+            # Startup: slow into dodge velocity
+            t = self._dodge_frame / DODGE_STARTUP
+            self.vx = self._dodge_vx * t
+            self.vy = self._dodge_vy * t
+        elif self._dodge_frame <= DODGE_STARTUP + DODGE_IFRAMES:
+            # i-frame window: full velocity
+            self.vx = self._dodge_vx
+            self.vy = self._dodge_vy
+        else:
+            # End-lag: decelerate
+            self.vx *= 0.80
+            self.vy *= 0.80
+
+        if self._dodge_frame >= DODGE_TOTAL:
+            self.state           = PlayerState.AIRBORNE
+            self._dodge_cooldown = DODGE_COOLDOWN
+
     # ── Private: physics ──────────────────────────────────────────────────────
 
     def _update_physics(self, platforms):
-        # Gravity only when not grounded (uses on_ground from PREVIOUS frame)
+        if self.state == PlayerState.AIR_DODGING:
+            # Dodge controls its own velocity; gravity suspended
+            old_bottom  = self.rect.bottom
+            self.y     += self.vy
+            self.x     += self.vx
+            self.rect.x = int(self.x)
+            self.rect.y = int(self.y)
+            self.on_ground = False
+            self._resolve_platforms(platforms, old_bottom)
+            if self.on_ground:
+                self.y = float(self.rect.y)
+            return
+
+        # Normal physics
         if not self.on_ground:
             self.vy = min(self.vy + GRAVITY, MAX_FALL_SPEED)
 
@@ -594,11 +705,9 @@ class Player:
         else:
             self.vx *= AIR_FRICTION
 
-        # X
         self.x += self.vx
         self.rect.x = int(self.x)
 
-        # Y — capture old_bottom BEFORE moving, then move, then resolve
         old_bottom     = self.rect.bottom
         self.y        += self.vy
         self.rect.y    = int(self.y)
@@ -617,9 +726,7 @@ class Player:
             if not (
                 self.vy >= 0
                 and old_bottom <= plat.rect.top + 2
-                # BUG FIX: use >= instead of > so the player doesn't oscillate
-                # when already sitting on the platform (rect.bottom == plat.top).
-                and self.rect.bottom >= plat.rect.top
+                and self.rect.bottom >= plat.rect.top   # >= fixes oscillation bug
                 and self.rect.right  > plat.rect.left
                 and self.rect.left   < plat.rect.right
             ):
@@ -630,6 +737,7 @@ class Player:
             self.on_ground   = True
             self.jumps_remaining = 2
             self._shield_broken  = False
+            self._dodge_cooldown = 0   # landing resets dodge
 
     # ── Private: update passes ────────────────────────────────────────────────
 
@@ -641,7 +749,9 @@ class Player:
         if self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK):
             self._tick_attack()
 
-        # Combo window countdown
+        if self.state == PlayerState.AIR_DODGING:
+            self._tick_air_dodge()
+
         if self._combo_remaining > 0:
             self._combo_remaining -= 1
             if self._combo_remaining == 0:
@@ -653,12 +763,17 @@ class Player:
         if self._invincible_frames > 0:
             self._invincible_frames -= 1
 
+        if self._dodge_cooldown > 0:
+            self._dodge_cooldown -= 1
+
         if self.state != PlayerState.SHIELDING and not self._shield_broken:
             self._shield_hp = min(SHIELD_MAX_HP, self._shield_hp + SHIELD_REGEN)
 
     def _update_state(self):
         if self.state == PlayerState.DEAD:
             return
+        if self.state == PlayerState.AIR_DODGING:
+            return   # _tick_air_dodge handles the transition
         if self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK):
             if self._atk_def is not None:
                 return
@@ -670,12 +785,9 @@ class Player:
 
         if self.on_ground:
             running = self._dir_streak >= WALK_TO_RUN_FRAMES and abs(self.vx) > 0.3
-            if running:
-                self.state = PlayerState.RUNNING
-            elif abs(self.vx) > 0.3:
-                self.state = PlayerState.WALKING
-            else:
-                self.state = PlayerState.IDLE
+            self.state = (PlayerState.RUNNING if running
+                          else PlayerState.WALKING if abs(self.vx) > 0.3
+                          else PlayerState.IDLE)
         else:
             self.state = PlayerState.AIRBORNE
 

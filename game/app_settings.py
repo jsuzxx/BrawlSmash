@@ -27,9 +27,9 @@ def _default_p2():
         'up':     pygame.K_UP,
         'down':   pygame.K_DOWN,
         'jump':   pygame.K_UP,
-        'light':  pygame.K_l,
-        'heavy':  pygame.K_SEMICOLON,
-        'shield': pygame.K_k,
+        'light':  pygame.K_k,
+        'heavy':  pygame.K_l,
+        'shield': pygame.K_j,
     }
 
 

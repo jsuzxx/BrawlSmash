@@ -1,20 +1,16 @@
 """
-BrawlSmash v0.4
+BrawlSmash v0.5
 
 Controls
 ────────
-P1  A/D move  |  W jump (short-hop: release < 5 frames)  |  F shield/air-dodge
-    G light attack  |  H heavy attack  |  S fast-fall / platform-drop
+P1  A/D move  |  W jump (short-hop: release < 5 frames)  |  F air-dodge/shield
+    G light  |  H heavy  |  S fast-fall / platform-drop
+    DI: hold any direction during knockback to shift trajectory ±25°
 
-P2  ←/→ move  |  ↑ jump  |  K shield/air-dodge
-    L light  |  ; heavy  |  ↓ fast-fall / platform-drop
+P2  ←/→ move  |  ↑ jump  |  J air-dodge/shield
+    K light   |  L heavy  |  ↓ fast-fall / platform-drop
 
-During knockback: hold any direction for DI (up to 25° trajectory shift).
-Air dodge: press shield key in the air → 8-directional i-frame dodge.
-
-Global
-──────
-F1  debug overlay  |  P pause  |  R rematch  |  ESC menu / quit
+Global: F1 debug  |  P pause  |  R rematch (game-over screen)  |  ESC menu
 """
 
 import sys
@@ -34,6 +30,9 @@ from game.match        import Match, MatchStatus
 from game.app_settings import settings
 from game.scenes       import TitleScene, SettingsScene
 
+_COMBO_TIMEOUT = 180   # 3 s before combo resets
+_COMBO_FADE    = 90    # fade duration in frames
+
 
 # ── App (scene router) ────────────────────────────────────────────────────────
 
@@ -43,7 +42,7 @@ class App:
         pygame.init()
         self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
         pygame.display.set_caption(TITLE)
-        self.clock  = pygame.time.Clock()
+        self.clock = pygame.time.Clock()
 
         settings.load()
         self._bg  = self._build_bg()
@@ -64,13 +63,11 @@ class App:
             for e in events:
                 if e.type == pygame.QUIT:
                     self._quit()
-
             result = self._dispatch(events)
             if result == "quit":
                 self._quit()
             elif result and result != self._scene:
                 self._switch(result)
-
             self.clock.tick(FPS)
 
     def _dispatch(self, events: list) -> str:
@@ -79,16 +76,13 @@ class App:
             self._title.draw(self.screen)
             pygame.display.flip()
             return self._title.handle_events(events)
-
         if self._scene == "settings":
             self._settings.update()
             self._settings.draw(self.screen)
             pygame.display.flip()
             return self._settings.handle_events(events)
-
         if self._scene == "game" and self._game:
             return self._game.tick(events, self.screen, self.clock.get_fps())
-
         return ""
 
     def _switch(self, scene: str):
@@ -119,10 +113,6 @@ class App:
 
 # ── Game scene ────────────────────────────────────────────────────────────────
 
-_COMBO_TIMEOUT = 180    # frames before combo counter resets (3 s)
-_COMBO_FADE    = 90     # frames to fade out the combo text
-
-
 class _GameScene:
     def __init__(self, bg: pygame.Surface, sfx: SoundManager):
         self._bg    = bg
@@ -133,13 +123,16 @@ class _GameScene:
         self.camera    = Camera()
         self.debug     = False
 
-        self._ko_flash = 0
-        self._ko_color = (255, 255, 255)
+        self._ko_flash  = 0
+        self._ko_color  = (255, 255, 255)
 
-        # Combo tracking: player → (hit_count, timer)
+        # Combo tracking: player → (count, timer)
         self._combo: dict = {}
-        # Percentage-shake: player → frames remaining
+        # Pct shake: player → frames remaining
         self._pct_shake: dict = {}
+
+        # Run dust timer: player → frames since last puff
+        self._run_dust_timer: dict = {}
 
         self._build_entities()
 
@@ -151,13 +144,15 @@ class _GameScene:
                                     settings.p2_controls, "P2", (850, 160))
         self.players = [self.p1, self.p2]
 
-        self._combo     = {p: (0, 0) for p in self.players}
-        self._pct_shake = {p: 0      for p in self.players}
+        self._combo          = {p: (0, 0) for p in self.players}
+        self._pct_shake      = {p: 0      for p in self.players}
+        self._run_dust_timer = {p: 0      for p in self.players}
 
         self.hud   = HUD(self.players)
         self.match = Match(self.players, DEFAULT_STOCKS)
         self.match.on_ko      = self._on_ko
         self.match.on_respawn = self._on_respawn
+        self.match.on_beep    = self._on_beep
 
     def _make_player(self, x, y, color, ctrl, name, respawn):
         p = Player(x=x, y=y, color=color, controls=ctrl,
@@ -165,6 +160,7 @@ class _GameScene:
         p._sfx_jump         = self._sfx.jump
         p._sfx_shield       = self._sfx.shield_hit
         p._sfx_shield_break = self._sfx.shield_break
+        p._sfx_whoosh       = self._sfx.whoosh
         return p
 
     # ── Per-frame ─────────────────────────────────────────────────────────────
@@ -175,16 +171,21 @@ class _GameScene:
             return result
 
         keys = pygame.key.get_pressed()
+        # Update physics/combat only while playing
         if self.match.status == MatchStatus.PLAYING:
             self._update(keys)
+        # Countdown advances regardless
+        if self.match.status == MatchStatus.COUNTDOWN:
+            self.match.update()
 
         self._draw(screen, fps)
         pygame.display.flip()
 
         if self._ko_flash > 0:
             self._ko_flash -= 1
-
         return ""
+
+    # ── Events ────────────────────────────────────────────────────────────────
 
     def _handle_events(self, events: list) -> str:
         for e in events:
@@ -215,13 +216,21 @@ class _GameScene:
                 self._sfx.land()
                 self.particles.emit_landing_dust(p.rect.centerx, p.rect.bottom)
 
+            # Running dust puff every 6 frames
+            from game.player import PlayerState
+            if p.state == PlayerState.RUNNING:
+                self._run_dust_timer[p] = self._run_dust_timer.get(p, 0) + 1
+                if self._run_dust_timer[p] >= 6:
+                    self._run_dust_timer[p] = 0
+                    self.particles.emit_run_dust(
+                        p.rect.centerx - p.facing * 12, p.rect.bottom, p.facing)
+            else:
+                self._run_dust_timer[p] = 0
+
         # Combo timer decay
         for p in self.players:
             count, timer = self._combo[p]
-            if timer > 0:
-                self._combo[p] = (count, timer - 1)
-            elif count > 0:
-                self._combo[p] = (0, 0)
+            self._combo[p] = (count if timer > 1 else 0, max(0, timer - 1))
 
         # Pct shake decay
         for p in self.players:
@@ -244,46 +253,47 @@ class _GameScene:
                     if not hb_rect.colliderect(defender.hurtbox.get_rect()):
                         continue
 
-                    # Pass keys for DI
                     connected = defender.receive_hit(hb, keys)
                     hb.hit_targets.add(id(defender))
 
                     if connected:
-                        # SFX + particles
                         self._sfx.hit(hb.damage)
-                        self.particles.emit_hit_sparks(
-                            hb_rect.centerx, hb_rect.centery,
-                            attacker.facing, hb.damage,
+                        cx, cy = hb_rect.centerx, hb_rect.centery
+                        self.particles.emit_hit_sparks(cx, cy, attacker.facing, hb.damage)
+                        self.particles.emit_shockwave(cx, cy, attacker.color, hb.damage)
+                        self.particles.emit_damage_number(
+                            defender.rect.centerx,
+                            defender.rect.top - 10,
+                            hb.damage, defender.color
                         )
                         self.camera.shake(min(9.0, hb.damage * 0.45), 10)
 
-                        # Combo counter
                         count, _ = self._combo[attacker]
                         self._combo[attacker] = (count + 1, _COMBO_TIMEOUT)
-
-                        # Pct shake on defender
                         self._pct_shake[defender] = 8
-                    else:
-                        pass  # shield / i-frame
 
     # ── Match callbacks ───────────────────────────────────────────────────────
 
     def _on_ko(self, player):
         self._sfx.ko()
-        self.camera.shake(12, 20)
-        self._ko_flash = 16
+        self.camera.shake(12, 22)
+        self._ko_flash = 18
         self._ko_color = player.color
         self.particles.emit_hit_sparks(
             player.rect.centerx, player.rect.centery,
-            player.facing, 28.0,
-        )
-        # Reset combo for eliminated player
+            player.facing, 30.0)
+        self.particles.emit_shockwave(
+            player.rect.centerx, player.rect.centery,
+            player.color, 30.0)
+        self.hud.push_ko_text(player)
         self._combo[player] = (0, 0)
 
     def _on_respawn(self, player):
         self.particles.emit_respawn_aura(
-            player.rect.centerx, player.rect.centery, player.color
-        )
+            player.rect.centerx, player.rect.centery, player.color)
+
+    def _on_beep(self, phase_idx: int):
+        self._sfx.beep(final=(phase_idx == 3))
 
     # ── Draw ──────────────────────────────────────────────────────────────────
 
@@ -293,27 +303,26 @@ class _GameScene:
         self.particles.draw(w)
 
         # Dodge ghost trail
+        from game.player import PlayerState
         for p in self.players:
             if p.just_dodging:
                 ghost = pygame.Surface(p.rect.size, pygame.SRCALPHA)
-                ghost.fill((*p.color, 55))
+                ghost.fill((*p.color, 50))
                 w.blit(ghost, p.rect.topleft)
 
         for p in self.players:
             p.draw(w, debug=self.debug)
 
-        # Apply camera (zoom + shake) to screen
         self.camera.apply(w, screen)
 
-        # KO flash overlay (screen-space, no shake)
+        # KO flash
         if self._ko_flash > 0:
-            ratio = self._ko_flash / 16
+            ratio = self._ko_flash / 18
             fl = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-            fl.fill((*self._ko_color, int(160 * ratio)))
+            fl.fill((*self._ko_color, int(150 * ratio)))
             screen.blit(fl, (0, 0))
 
-        # ── HUD (always screen-space, no shake/zoom) ──────────────────────────
-        # Build combo display dict: player → (count, alpha)
+        # Combo display
         combo_display = {}
         for p in self.players:
             count, timer = self._combo[p]
@@ -333,6 +342,11 @@ class _GameScene:
             pct_shake=pct_shake_vals,
         )
 
+        # Countdown overlay (drawn on top of HUD)
+        if self.match.status == MatchStatus.COUNTDOWN:
+            self.hud.draw_countdown(
+                screen, self.match.countdown_label, self.match.countdown_phase)
+
         if self.match.status == MatchStatus.GAME_OVER:
             self.hud.draw_game_over(screen, self.match.winner)
         elif self.match.status == MatchStatus.PAUSED:
@@ -340,6 +354,8 @@ class _GameScene:
 
     def _rematch(self):
         self.particles._particles.clear()
+        self.particles._shockwaves.clear()
+        self.particles._texts.clear()
         self.camera.offset = (0, 0)
         self._combo     = {p: (0, 0) for p in self.players}
         self._pct_shake = {p: 0      for p in self.players}

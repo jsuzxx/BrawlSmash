@@ -658,7 +658,7 @@ class Player:
         else:
             fa_s, fa_e, fa_h = shldr_l, lelbow, lhand
         pygame.draw.line(surface, dark, fa_s, fa_e, W)
-        pygame.draw.line(surface, fa_e, fa_h, dark, W)
+        pygame.draw.line(surface, dark, fa_e, fa_h, W)
         pygame.draw.circle(surface, dark, fa_h, 4)
 
         # ── Head ──────────────────────────────────────────────────────────────

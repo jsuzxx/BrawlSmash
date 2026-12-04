@@ -19,6 +19,17 @@ env/
 *.suo
 *.user
 
+# Tests / tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+
+# Local user data (settings.example.json is the tracked default)
+settings.json
+settings.json.tmp
+
 # OS
 .DS_Store
 Thumbs.db

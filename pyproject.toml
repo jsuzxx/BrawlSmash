@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brawlsmash"
+dynamic = ["version"]
+description = "Juego de pelea 2D local inspirado en Brawlhalla y Super Smash Bros."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "jsuzxx" }]
+keywords = ["game", "pygame", "platform-fighter", "smash", "brawlhalla"]
+dependencies = ["pygame-ce>=2.5.0"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Games/Entertainment :: Arcade",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.gui-scripts]
+brawlsmash = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+include = ["game*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "game.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

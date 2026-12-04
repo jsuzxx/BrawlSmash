@@ -243,6 +243,9 @@ class Player:
         # Match
         self.pending_death = False
 
+        # Optional visual callback: fn(player) when the shield shatters.
+        self.on_shield_break = None
+
         self.state = PlayerState.AIRBORNE
 
         # Key edge-detection
@@ -281,10 +284,12 @@ class Player:
                                    PlayerState.AIR_DODGING)
         in_attack = self.state in (PlayerState.ATTACKING, PlayerState.AIR_ATTACK)
 
-        # Short hop — check even when blocked
+        # Short hop — check even when blocked.
+        # Releasing early must CUT the jump, i.e. make vy less negative.
+        # (Using min() here was a bug: it kept the full jump velocity.)
         if self._shorthop_window > 0:
             if jump_released:
-                self.vy = min(self.vy, JUMP_FORCE * SHORT_HOP_RATIO)
+                self.vy = max(self.vy, JUMP_FORCE * SHORT_HOP_RATIO)
                 self._shorthop_window = 0
             else:
                 self._shorthop_window -= 1
@@ -825,6 +830,8 @@ class Player:
         self.on_ground      = False
         if hasattr(self, '_sfx_shield_break'):
             self._sfx_shield_break()
+        if self.on_shield_break:
+            self.on_shield_break(self)
 
     def _tick_attack(self):
         if self._atk_def is None:

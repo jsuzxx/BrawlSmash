@@ -176,6 +176,12 @@ class ParticleSystem:
 
     # ── Update / Draw ─────────────────────────────────────────────────────────
 
+    def clear(self):
+        """Remove every live effect (used when starting a rematch)."""
+        self._particles.clear()
+        self._shockwaves.clear()
+        self._texts.clear()
+
     def update(self):
         for p in self._particles:   p.update()
         for s in self._shockwaves:  s.update()

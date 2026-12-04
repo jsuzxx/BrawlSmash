@@ -34,16 +34,29 @@ class Camera:
         self._shake_mag    = max(self._shake_mag,    magnitude)
         self._shake_frames = max(self._shake_frames, frames)
 
+    def reset(self):
+        """Return to the neutral camera state (used between matches)."""
+        self.zoom          = 1.0
+        self._target_zoom  = 1.0
+        self._shake_mag    = 0.0
+        self._shake_frames = 0
+        self.offset        = (0, 0)
+
     def update(self, players=None):
-        # Zoom target from player spread
-        if players and len(players) >= 2:
-            xs = [p.rect.centerx for p in players if p.state.name != "DEAD"]
-            ys = [p.rect.centery for p in players if p.state.name != "DEAD"]
-            if len(xs) >= 2:
-                spread = max(abs(xs[-1] - xs[0]), abs(ys[-1] - ys[0]))
+        # Zoom target from the bounding box of every living player.
+        if players:
+            alive = [p for p in players if p.state.name != "DEAD"]
+            if len(alive) >= 2:
+                xs = [p.rect.centerx for p in alive]
+                ys = [p.rect.centery for p in alive]
+                spread = max(max(xs) - min(xs), max(ys) - min(ys))
                 zoom_range = 1.0 - self._ZOOM_MIN
                 t = max(0.0, min(1.0, (spread - self._ZOOM_START_SPREAD) / 800))
                 self._target_zoom = 1.0 - zoom_range * t
+            else:
+                # During a respawn, focus the camera instead of keeping the
+                # previous wide framing.
+                self._target_zoom = 1.0
 
         self.zoom = _lerp(self.zoom, self._target_zoom, self._ZOOM_SPEED)
 

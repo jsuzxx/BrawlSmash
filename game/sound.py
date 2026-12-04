@@ -1,7 +1,12 @@
-"""Procedural SFX — no external audio files needed."""
+"""Procedural SFX — no external audio files needed.
+
+The mixer is optional: if the platform has no audio device (CI, servers,
+broken drivers) ``SoundManager`` degrades to silence instead of crashing.
+"""
 import array
 import math
 import random
+
 import pygame
 
 
@@ -18,7 +23,7 @@ def _synth(freq_start, freq_end, duration, volume, wave="sine", noise_mix=0.0):
 
         if   wave == "sine":   val = math.sin(ph)
         elif wave == "square": val = 1.0 if math.sin(ph) >= 0 else -1.0
-        elif wave == "tri":    val = 2.0 * abs((ph / (2*math.pi)) % 1.0 - 0.5) - 1.0
+        elif wave == "tri":    val = 2.0 * abs((ph / (2 * math.pi)) % 1.0 - 0.5) - 1.0
         else:                  val = 0.0
 
         if noise_mix > 0:
@@ -31,56 +36,63 @@ def _synth(freq_start, freq_end, duration, volume, wave="sine", noise_mix=0.0):
 
 class SoundManager:
     def __init__(self):
-        self._vol      = 0.7
-        self._jump     = _synth(330, 520, 0.08, 0.30, "sine")
-        self._dbl_jump = _synth(420, 600, 0.07, 0.22, "sine")
-        self._land     = _synth(160, 60,  0.07, 0.40, "tri",    noise_mix=0.2)
-        self._hit_l    = _synth(220, 80,  0.12, 0.45, "square", noise_mix=0.3)
-        self._hit_h    = _synth(160, 55,  0.18, 0.65, "square", noise_mix=0.4)
-        self._shield   = _synth(900, 700, 0.07, 0.25, "sine")
-        self._shld_brk = _synth(300, 80,  0.50, 0.70, "square", noise_mix=0.5)
-        self._ko       = _synth(350, 80,  0.45, 0.55, "sine")
-        # Whoosh: light (fast, high-pitched) and heavy (slow, bassy)
-        self._whoosh_l = _synth(600, 200, 0.10, 0.20, "tri",    noise_mix=0.4)
-        self._whoosh_h = _synth(280, 80,  0.18, 0.35, "tri",    noise_mix=0.5)
-        # Countdown beep
-        self._beep     = _synth(880, 880, 0.08, 0.25, "sine")
-        self._beep_go  = _synth(1320, 1320, 0.14, 0.30, "sine")
+        self._vol     = 0.7
+        self._sounds: dict[str, pygame.mixer.Sound] = {}
+        try:
+            self._sounds = {
+                "jump":      _synth(330, 520, 0.08, 0.30, "sine"),
+                "dbl_jump":  _synth(420, 600, 0.07, 0.22, "sine"),
+                "land":      _synth(160, 60,  0.07, 0.40, "tri",    noise_mix=0.2),
+                "hit_l":     _synth(220, 80,  0.12, 0.45, "square", noise_mix=0.3),
+                "hit_h":     _synth(160, 55,  0.18, 0.65, "square", noise_mix=0.4),
+                "shield":    _synth(900, 700, 0.07, 0.25, "sine"),
+                "shield_br": _synth(300, 80,  0.50, 0.70, "square", noise_mix=0.5),
+                "ko":        _synth(350, 80,  0.45, 0.55, "sine"),
+                "whoosh_l":  _synth(600, 200, 0.10, 0.20, "tri",    noise_mix=0.4),
+                "whoosh_h":  _synth(280, 80,  0.18, 0.35, "tri",    noise_mix=0.5),
+                "beep":      _synth(880, 880, 0.08, 0.25, "sine"),
+                "beep_go":   _synth(1320, 1320, 0.14, 0.30, "sine"),
+            }
+        except (pygame.error, OSError, ValueError):
+            # No audio device / mixer unavailable: run silently.
+            self._sounds = {}
 
-        self._all = [
-            self._jump, self._dbl_jump, self._land,
-            self._hit_l, self._hit_h,
-            self._shield, self._shld_brk, self._ko,
-            self._whoosh_l, self._whoosh_h,
-            self._beep, self._beep_go,
-        ]
         self.set_volume(self._vol)
+
+    @property
+    def available(self) -> bool:
+        return bool(self._sounds)
 
     def set_volume(self, vol: float):
         self._vol = max(0.0, min(1.0, vol))
-        for s in self._all:
-            s.set_volume(self._vol)
+        for sound in self._sounds.values():
+            sound.set_volume(self._vol)
+
+    def _play(self, name: str):
+        sound = self._sounds.get(name)
+        if sound is not None:
+            sound.play()
 
     def jump(self, is_double: bool = False):
-        (self._dbl_jump if is_double else self._jump).play()
+        self._play("dbl_jump" if is_double else "jump")
 
     def land(self):
-        self._land.play()
+        self._play("land")
 
     def hit(self, damage: float):
-        (self._hit_h if damage >= 10 else self._hit_l).play()
+        self._play("hit_h" if damage >= 10 else "hit_l")
 
     def shield_hit(self):
-        self._shield.play()
+        self._play("shield")
 
     def shield_break(self):
-        self._shld_brk.play()
+        self._play("shield_br")
 
     def ko(self):
-        self._ko.play()
+        self._play("ko")
 
     def whoosh(self, is_heavy: bool = False):
-        (self._whoosh_h if is_heavy else self._whoosh_l).play()
+        self._play("whoosh_h" if is_heavy else "whoosh_l")
 
     def beep(self, final: bool = False):
-        (self._beep_go if final else self._beep).play()
+        self._play("beep_go" if final else "beep")

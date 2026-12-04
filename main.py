@@ -1,5 +1,5 @@
 """
-BrawlSmash v0.5
+BrawlSmash v0.6
 
 Controls
 ────────
@@ -21,7 +21,7 @@ from game.constants    import (
     BG_BOTTOM, COLOR_P1, COLOR_P2, DEFAULT_STOCKS,
 )
 from game.stage        import Stage
-from game.player       import Player
+from game.player       import Player, PlayerState
 from game.ui           import HUD
 from game.particle     import ParticleSystem
 from game.camera       import Camera
@@ -86,6 +86,8 @@ class App:
         return ""
 
     def _switch(self, scene: str):
+        # Persist once per transition instead of on every slider mouse-move.
+        settings.save()
         self._scene = scene
         if scene == "game":
             self._game = _GameScene(self._bg, self.sfx)
@@ -93,7 +95,6 @@ class App:
     def _on_vol(self, vol: float):
         settings.sfx_volume = vol
         self.sfx.set_volume(vol)
-        settings.save()
 
     def _quit(self):
         settings.save()
@@ -161,6 +162,8 @@ class _GameScene:
         p._sfx_shield       = self._sfx.shield_hit
         p._sfx_shield_break = self._sfx.shield_break
         p._sfx_whoosh       = self._sfx.whoosh
+        p.on_shield_break   = lambda pl: self.particles.emit_shield_break(
+            pl.rect.centerx, pl.rect.centery, pl.color)
         return p
 
     # ── Per-frame ─────────────────────────────────────────────────────────────
@@ -217,7 +220,6 @@ class _GameScene:
                 self.particles.emit_landing_dust(p.rect.centerx, p.rect.bottom)
 
             # Running dust puff every 6 frames
-            from game.player import PlayerState
             if p.state == PlayerState.RUNNING:
                 self._run_dust_timer[p] = self._run_dust_timer.get(p, 0) + 1
                 if self._run_dust_timer[p] >= 6:
@@ -303,7 +305,6 @@ class _GameScene:
         self.particles.draw(w)
 
         # Dodge ghost trail
-        from game.player import PlayerState
         for p in self.players:
             if p.just_dodging:
                 ghost = pygame.Surface(p.rect.size, pygame.SRCALPHA)
@@ -340,12 +341,16 @@ class _GameScene:
             fps=fps, debug=self.debug,
             combo=combo_display,
             pct_shake=pct_shake_vals,
+            max_stocks=self.match.max_stocks,
         )
 
-        # Countdown overlay (drawn on top of HUD)
+        # Countdown overlay (drawn on top of HUD). FIGHT! is shown while the
+        # players already have control, so the match never feels frozen.
         if self.match.status == MatchStatus.COUNTDOWN:
             self.hud.draw_countdown(
                 screen, self.match.countdown_label, self.match.countdown_phase)
+        elif self.match.fight_banner > 0:
+            self.hud.draw_countdown(screen, "FIGHT!", 3)
 
         if self.match.status == MatchStatus.GAME_OVER:
             self.hud.draw_game_over(screen, self.match.winner)
@@ -353,14 +358,18 @@ class _GameScene:
             self.hud.draw_pause(screen)
 
     def _rematch(self):
-        self.particles._particles.clear()
-        self.particles._shockwaves.clear()
-        self.particles._texts.clear()
-        self.camera.offset = (0, 0)
-        self._combo     = {p: (0, 0) for p in self.players}
-        self._pct_shake = {p: 0      for p in self.players}
+        self.particles.clear()
+        self.camera.reset()
+        self._ko_flash       = 0
+        self._combo          = {p: (0, 0) for p in self.players}
+        self._pct_shake      = {p: 0      for p in self.players}
+        self._run_dust_timer = {p: 0      for p in self.players}
         self.match.reset(DEFAULT_STOCKS)
 
 
-if __name__ == "__main__":
+def main():
     App().run()
+
+
+if __name__ == "__main__":
+    main()

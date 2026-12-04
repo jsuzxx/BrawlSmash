@@ -1,11 +1,20 @@
+"""Match state machine: countdown, stocks, respawns, pause and win condition.
+
+Players signal death by setting ``player.pending_death = True``. The match
+consumes that flag, updates stocks, queues a respawn or ends the game.
+"""
 from enum import Enum, auto
+
 from game.constants import DEFAULT_STOCKS, RESPAWN_DELAY_FRAMES
 
 
-# Countdown: 3 … 2 … 1 … FIGHT! each phase is 70 frames (~1.17 s)
+# Countdown: 3 … 2 … 1 — each phase is 70 frames (~1.17 s). Once the numbers
+# finish the match starts immediately and a short "FIGHT!" banner is shown
+# while players already have control.
 COUNTDOWN_PHASE_FRAMES = 70
-COUNTDOWN_PHASES       = 4   # "3", "2", "1", "FIGHT!"
+COUNTDOWN_PHASES       = 3
 COUNTDOWN_TOTAL        = COUNTDOWN_PHASE_FRAMES * COUNTDOWN_PHASES
+FIGHT_BANNER_FRAMES    = 40
 
 
 class MatchStatus(Enum):
@@ -18,7 +27,6 @@ class MatchStatus(Enum):
 class Match:
     """
     Manages stocks, respawn queue, countdown, and win condition.
-    Players signal death via player.pending_death = True.
     """
 
     def __init__(self, players, stocks: int = DEFAULT_STOCKS):
@@ -29,39 +37,55 @@ class Match:
         self.winner     = None
         self._respawn_queue: dict = {}
         self._countdown_frame = COUNTDOWN_TOTAL
+        self._beeped_phase    = -1
+        self._fight_banner    = 0
 
         # Callbacks
         self.on_ko      = None
         self.on_respawn = None
-        self.on_beep    = None   # fn(phase_idx)  0=3,1=2,2=1,3=FIGHT
+        self.on_beep    = None   # fn(phase_idx)  0=3, 1=2, 2=1, 3=FIGHT!
 
-    # ── Countdown helper ──────────────────────────────────────────────────────
+    # ── Countdown helpers ─────────────────────────────────────────────────────
 
     @property
     def countdown_phase(self) -> int:
-        """0=3, 1=2, 2=1, 3=FIGHT!, -1=done"""
+        """0='3', 1='2', 2='1', -1=not counting down."""
         if self.status != MatchStatus.COUNTDOWN:
             return -1
         elapsed = COUNTDOWN_TOTAL - self._countdown_frame
-        return min(3, elapsed // COUNTDOWN_PHASE_FRAMES)
+        return min(COUNTDOWN_PHASES - 1, elapsed // COUNTDOWN_PHASE_FRAMES)
 
     @property
     def countdown_label(self) -> str:
         p = self.countdown_phase
-        return ("3", "2", "1", "FIGHT!")[p] if p >= 0 else ""
+        return ("3", "2", "1")[p] if p >= 0 else ""
+
+    @property
+    def fight_banner(self) -> int:
+        """Frames left to display the FIGHT! banner (0 = hidden)."""
+        return self._fight_banner
 
     # ── Per-frame ─────────────────────────────────────────────────────────────
 
     def update(self):
         if self.status == MatchStatus.COUNTDOWN:
-            prev_phase = self.countdown_phase
             self._countdown_frame -= 1
-            new_phase  = self.countdown_phase
-            if new_phase != prev_phase and new_phase >= 0 and self.on_beep:
-                self.on_beep(new_phase)
+
+            phase = self.countdown_phase
+            if phase >= 0 and phase != self._beeped_phase:
+                self._beeped_phase = phase
+                if self.on_beep:
+                    self.on_beep(phase)
+
             if self._countdown_frame <= 0:
                 self.status = MatchStatus.PLAYING
+                self._fight_banner = FIGHT_BANNER_FRAMES
+                if self.on_beep:
+                    self.on_beep(3)
             return
+
+        if self.status == MatchStatus.PLAYING and self._fight_banner > 0:
+            self._fight_banner -= 1
 
         if self.status != MatchStatus.PLAYING:
             return
@@ -88,11 +112,14 @@ class Match:
             self.status = MatchStatus.PLAYING
 
     def reset(self, stocks: int = DEFAULT_STOCKS):
+        self.max_stocks = stocks
         for player in self.players:
             self.stocks[player] = stocks
             player.full_reset()
         self._respawn_queue.clear()
         self._countdown_frame = COUNTDOWN_TOTAL
+        self._beeped_phase    = -1
+        self._fight_banner    = 0
         self.status = MatchStatus.COUNTDOWN
         self.winner = None
 

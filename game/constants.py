@@ -1,3 +1,14 @@
+"""Shared constants: screen, colours, physics, combat and match tuning.
+
+Keeping these values in one module makes balancing and future mod support
+predictable. Runtime-adjustable values (volume, controls) live in
+``game.app_settings`` instead.
+"""
+from game import __version__
+
+# ── Version ───────────────────────────────────────────────────────────────────
+VERSION = __version__
+
 # ── Screen ────────────────────────────────────────────────────────────────────
 SCREEN_WIDTH  = 1280
 SCREEN_HEIGHT = 720

@@ -1,12 +1,15 @@
 """
 Non-game screens: TitleScene and SettingsScene.
-Each scene returns a string key from update() to signal scene transitions,
-or "" to stay in the current scene, or "quit" to exit the app.
+
+``handle_events`` returns a scene key ("game", "settings", "title", "quit")
+to request a transition, or "" to stay in the current scene.
 """
 import random
 import pygame
 
-from game.constants  import SCREEN_WIDTH, SCREEN_HEIGHT, WHITE, COLOR_P1, COLOR_P2
+from game.constants  import (
+    SCREEN_WIDTH, SCREEN_HEIGHT, WHITE, COLOR_P1, COLOR_P2, VERSION,
+)
 from game.widgets    import Button, Slider
 from game.particle   import ParticleSystem
 
@@ -91,7 +94,8 @@ class TitleScene:
         self._btn_settings.draw(surface)
         self._btn_quit.draw(surface)
 
-        hint = self._f15.render("ENTER to play  ·  ESC to quit", True, (70, 70, 105))
+        hint = self._f15.render(
+            f"ENTER to play  ·  ESC to quit  ·  v{VERSION}", True, (70, 70, 105))
         surface.blit(hint, (_center_x(hint), SCREEN_HEIGHT - 28))
 
 
@@ -192,8 +196,8 @@ class SettingsScene:
                 surface.blit(a_surf, (col_x[i], y))
                 surface.blit(k_surf, (col_x[i] + 145, y))
 
+        global_hint = self._f15.render(
+            "F1 debug  ·  P pause  ·  ESC menu", True, (90, 90, 125))
+        surface.blit(global_hint, (_center_x(global_hint), SCREEN_HEIGHT - 116))
+
         self._btn_back.draw(surface)
-
-
-def _center_x(surf: pygame.Surface, ref_w: int = SCREEN_WIDTH) -> int:  # noqa: F811
-    return ref_w // 2 - surf.get_width() // 2

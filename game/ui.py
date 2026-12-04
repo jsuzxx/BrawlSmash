@@ -45,9 +45,12 @@ class HUD:
 
     def draw(self, surface: pygame.Surface, stocks: dict,
              fps: float = 0.0, debug: bool = False,
-             combo: dict = None, pct_shake: list = None):
+             combo: dict = None, pct_shake: list = None,
+             max_stocks: int = DEFAULT_STOCKS):
         self._draw_blast_indicators(surface)
-        self._draw_strip(surface, stocks, pct_shake or [0] * len(self.players))
+        self._draw_strip(surface, stocks,
+                         pct_shake or [0] * len(self.players),
+                         max_stocks)
         if combo:
             self._draw_combo(surface, combo)
         self._draw_ko_texts(surface)
@@ -131,7 +134,8 @@ class HUD:
         pygame.draw.polygon(surf, light, inner, 2)
         return surf
 
-    def _draw_strip(self, surface: pygame.Surface, stocks: dict, pct_shake: list):
+    def _draw_strip(self, surface: pygame.Surface, stocks: dict, pct_shake: list,
+                    max_stocks: int):
         sy = SCREEN_HEIGHT - self._STRIP_H
         surface.blit(self._strip_bg, (0, sy))
 
@@ -140,9 +144,10 @@ class HUD:
 
         for i, player in enumerate(self.players):
             self._draw_panel(surface, player, i, stocks.get(player, 0),
-                             sy, pct_shake[i])
+                             sy, pct_shake[i], max_stocks)
 
-    def _draw_panel(self, surface, player, idx, stock_count, sy, shake):
+    def _draw_panel(self, surface, player, idx, stock_count, sy, shake,
+                    max_stocks):
         is_left = idx == 0
         px = 8 if is_left else SCREEN_WIDTH - self._PANEL_W - 8
 
@@ -178,7 +183,7 @@ class HUD:
 
         # Stocks
         by = sy + self._STRIP_H - 20
-        for i in range(DEFAULT_STOCKS):
+        for i in range(max_stocks):
             cx = (px + 12 + self._STOCK_R + i * self._STOCK_GAP if is_left
                   else px + self._PANEL_W - 12 - self._STOCK_R - i * self._STOCK_GAP)
             alive = i < stock_count
@@ -250,5 +255,5 @@ class HUD:
     # ── Debug ─────────────────────────────────────────────────────────────────
 
     def _draw_fps(self, surface: pygame.Surface, fps: float):
-        s = pygame.font.SysFont("arial", 16).render(f"FPS {fps:.0f}", True, (80, 230, 80))
+        s = self._f_fps.render(f"FPS {fps:.0f}", True, (80, 230, 80))
         surface.blit(s, (_cx(s), 42))

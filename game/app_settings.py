@@ -1,10 +1,16 @@
 """
-Persistent game settings: volume, controls, etc.
-Saves to settings.json in the working directory.
+Persistent game settings: volume and default controls.
+
+Settings are stored in ``settings.json`` next to the working directory. The
+file is optional: if it is missing or corrupt, the built-in defaults are used.
+Saving is best-effort so a read-only installation directory cannot crash the
+game on exit.
 """
 import json
-import pygame
+import os
 from dataclasses import dataclass, field
+
+import pygame
 
 
 # Default control maps (populated after pygame.init() resolves constants)
@@ -19,6 +25,7 @@ def _default_p1():
         'heavy':  pygame.K_h,
         'shield': pygame.K_f,
     }
+
 
 def _default_p2():
     return {
@@ -36,23 +43,45 @@ def _default_p2():
 @dataclass
 class AppSettings:
     sfx_volume:  float = 0.70
-    p1_controls: dict  = field(default_factory=_default_p1)
-    p2_controls: dict  = field(default_factory=_default_p2)
+    p1_controls: dict = field(default_factory=_default_p1)
+    p2_controls: dict = field(default_factory=_default_p2)
 
     _PATH = "settings.json"
 
-    def save(self):
-        with open(self._PATH, "w") as f:
-            json.dump({"sfx_volume": self.sfx_volume}, f, indent=2)
-
-    def load(self):
+    def save(self) -> bool:
+        """Persist settings atomically. Returns False instead of raising."""
+        self.sfx_volume = max(0.0, min(1.0, self.sfx_volume))
+        tmp_path = f"{self._PATH}.tmp"
         try:
-            with open(self._PATH) as f:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump({"sfx_volume": self.sfx_volume}, f, indent=2)
+            os.replace(tmp_path, self._PATH)
+            return True
+        except OSError:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            return False
+
+    def load(self) -> None:
+        """Load settings, silently keeping defaults when the file is invalid."""
+        try:
+            with open(self._PATH, encoding="utf-8") as f:
                 data = json.load(f)
-            self.sfx_volume = float(data.get("sfx_volume", self.sfx_volume))
-        except (FileNotFoundError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return
+
+        if not isinstance(data, dict):
+            return
+
+        try:
+            volume = float(data.get("sfx_volume", self.sfx_volume))
+        except (TypeError, ValueError):
+            return
+
+        self.sfx_volume = max(0.0, min(1.0, volume))
 
 
-# Module-level singleton — import and use everywhere
+# Module-level singleton: import and use everywhere.
 settings = AppSettings()

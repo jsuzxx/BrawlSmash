@@ -4,6 +4,7 @@
 [![pygame-ce](https://img.shields.io/badge/pygame--ce-2.5%2B-2C7A3F)](https://pyga.me/)
 [![Version](https://img.shields.io/badge/version-0.6.0-informational)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/jsuzxx/BrawlSmash?label=release)](https://github.com/jsuzxx/BrawlSmash/releases/latest)
 [![CI](https://github.com/jsuzxx/BrawlSmash/actions/workflows/ci.yml/badge.svg)](https://github.com/jsuzxx/BrawlSmash/actions/workflows/ci.yml)
 
 Juego de pelea 2D local para dos jugadores, inspirado en **Brawlhalla** y

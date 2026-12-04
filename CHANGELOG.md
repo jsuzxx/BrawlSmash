@@ -22,6 +22,8 @@ Auditoría técnica, corrección de bugs y base de mantenimiento.
   (`docs/AUDITORIA.md`).
 - `CONTRIBUTING.md` y este `CHANGELOG.md`.
 - Licencia MIT (`LICENSE`).
+- Workflow de release: al empujar un tag `v*` se compila el `.exe` en Windows,
+  se ejecutan los tests y se publica el binario en GitHub Releases.
 - Capturas de título y gameplay generadas desde el propio juego.
 - `tools/capture_screenshots.py` para regenerarlas.
 - Callback `Player.on_shield_break` y partículas de rotura de escudo.

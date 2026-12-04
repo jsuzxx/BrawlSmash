@@ -277,6 +277,11 @@ El ejecutable queda en `dist\BrawlSmash.exe`. Es un build *windowed* (sin
 consola). Al no estar firmado, Windows SmartScreen o algunos antivirus pueden
 mostrar una advertencia la primera vez.
 
+También puedes descargar el binario ya compilado desde la página de
+[Releases](https://github.com/jsuzxx/BrawlSmash/releases). El workflow
+`.github/workflows/release.yml` compila y publica el `.exe` automáticamente
+cuando se empuja un tag `v*`.
+
 ## Configuración
 
 - El juego lee y escribe `settings.json` en el directorio de trabajo.
@@ -316,7 +321,7 @@ mostrar una advertencia la primera vez.
 - [ ] Más personajes, stages y música.
 - [ ] IA básica para un modo de un jugador.
 - [ ] Replays y modo entrenamiento con hitboxes visibles.
-- [ ] Releases automáticas con binarios en cada tag.
+- [x] Releases automáticas con binarios en cada tag.
 
 ## Licencia
 

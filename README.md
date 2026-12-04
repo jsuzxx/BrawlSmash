@@ -11,7 +11,11 @@ Juego de pelea 2D local para dos jugadores, inspirado en **Brawlhalla** y
 **Super Smash Bros.** Todo el arte, el escenario y los efectos de sonido se
 generan por código: el repositorio no necesita assets externos.
 
-![Gameplay de BrawlSmash](docs/img/gameplay.png)
+<p align="center">
+  <img src="docs/img/gameplay.gif" alt="Gameplay de BrawlSmash: combate 1v1 con golpes, partículas y KO" width="640">
+</p>
+
+<p align="center"><em>Gameplay real grabado desde el juego. <a href="docs/video/gameplay.mp4">Ver el clip en MP4 (960×540)</a>.</em></p>
 
 ## Índice
 
@@ -194,6 +198,8 @@ hasta 25°. Se nota especialmente en golpes fuertes cerca del borde.
 Los golpes congelan brevemente a atacante y defensor (hitlag) y sacuden la
 cámara. El hitlag escala con el daño, hasta un máximo de 6 frames.
 
+![Golpe pesado con chispas, shockwave y número de daño](docs/img/gameplay.png)
+
 ## Estructura del proyecto
 
 ```text
@@ -217,9 +223,11 @@ BrawlSmash/
 ├─ docs/
 │  ├─ ARQUITECTURA.md       # Diseño técnico y guía de extensión
 │  ├─ AUDITORIA.md          # Hallazgos de la auditoría y estado
-│  └─ img/                  # Capturas usadas en la documentación
+│  ├─ img/                  # Capturas y GIF de gameplay
+│  └─ video/                # Clip MP4 de gameplay
 ├─ tools/
-│  └─ capture_screenshots.py
+│  ├─ capture_screenshots.py
+│  └─ record_gameplay.py    # Graba el clip de gameplay (bots + ffmpeg)
 ├─ BrawlSmash.spec          # Configuración de PyInstaller
 ├─ build.bat                # Build de Windows
 ├─ pyproject.toml           # Metadatos, entry point y pytest
@@ -251,6 +259,18 @@ También puedes regenerar las capturas de documentación:
 ```bash
 python tools/capture_screenshots.py
 ```
+
+Y el clip de gameplay (necesita `imageio-ffmpeg` para codificar el vídeo y el
+GIF; los bots juegan una partida real):
+
+```bash
+pip install imageio-ffmpeg
+python tools/record_gameplay.py
+```
+
+Escribe `docs/img/gameplay.gif` y `docs/video/gameplay.mp4`. Con
+`--stats-only` simula la partida sin generar archivos, y con `--seed` /
+`--seconds` puedes probar otras tomas.
 
 ### Estilo
 

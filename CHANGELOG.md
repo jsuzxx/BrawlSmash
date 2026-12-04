@@ -5,6 +5,16 @@ Todos los cambios relevantes de este proyecto se documentan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/)
 y el versionado pretende seguir [Semantic Versioning](https://semver.org/lang/es/).
 
+## [Unreleased]
+
+### Añadido
+
+- Clip de gameplay en el README (`docs/img/gameplay.gif`) y versión MP4 en
+  `docs/video/gameplay.mp4`, grabados desde el propio juego.
+- `tools/record_gameplay.py`: bots headless que juegan una partida real y
+  exportan el clip con `ffmpeg` (`imageio-ffmpeg`), con modos `--stats-only`,
+  `--seed`, `--seconds` y volcado de frames para depurar.
+
 ## [0.6.0] — 2026-12-04
 
 Auditoría técnica, corrección de bugs y base de mantenimiento.

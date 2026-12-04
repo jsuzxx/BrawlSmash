@@ -265,4 +265,4 @@ pytest
 - Sin gamepad, remapeo de teclas ni navegación de menús por teclado.
 - Resolución fija 1280×720 y ventana no redimensionable.
 - Sin música ni assets externos.
-- Sin licencia declarada todavía.
+- Licencia MIT declarada en `LICENSE`.

@@ -124,6 +124,6 @@ Incluye:
 
 ## Licencia
 
-El repositorio todavía no declara una licencia. Al enviar una contribución,
-confirmas que tienes derecho a aportar ese código y aceptas que se distribuya
-bajo la licencia que el autor añada en el futuro.
+El proyecto se distribuye bajo la **licencia MIT** (ver [`LICENSE`](LICENSE)).
+Al enviar una contribución, confirmas que tienes derecho a aportar ese código y
+aceptas que se distribuya bajo esa misma licencia.

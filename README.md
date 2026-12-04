@@ -3,6 +3,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![pygame-ce](https://img.shields.io/badge/pygame--ce-2.5%2B-2C7A3F)](https://pyga.me/)
 [![Version](https://img.shields.io/badge/version-0.6.0-informational)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![CI](https://github.com/jsuzxx/BrawlSmash/actions/workflows/ci.yml/badge.svg)](https://github.com/jsuzxx/BrawlSmash/actions/workflows/ci.yml)
 
 Juego de pelea 2D local para dos jugadores, inspirado en **Brawlhalla** y
@@ -224,6 +225,7 @@ BrawlSmash/
 ├─ requirements.txt
 ├─ requirements-dev.txt
 ├─ settings.example.json
+├─ LICENSE                  # Licencia MIT
 └─ CHANGELOG.md
 ```
 
@@ -314,14 +316,15 @@ mostrar una advertencia la primera vez.
 - [ ] Más personajes, stages y música.
 - [ ] IA básica para un modo de un jugador.
 - [ ] Replays y modo entrenamiento con hitboxes visibles.
-- [ ] Licencia explícita y releases con binarios.
+- [ ] Releases automáticas con binarios en cada tag.
 
 ## Licencia
 
-Este repositorio **todavía no declara una licencia**. Si eres el autor y quieres
-que otros puedan reutilizarlo, añade un archivo `LICENSE` (MIT, Apache-2.0,
-GPL-3.0, etc.) y actualiza esta sección. Hasta entonces, los derechos quedan
-reservados por defecto.
+Este proyecto se distribuye bajo la licencia **MIT**. Consulta
+[`LICENSE`](LICENSE) para el texto completo. En resumen: puedes usar, copiar,
+modificar, fusionar, publicar, distribuir, sublicenciar y vender copias del
+software, siempre que incluyas el aviso de copyright y la licencia. El software
+se entrega **sin garantías**.
 
 ---
 

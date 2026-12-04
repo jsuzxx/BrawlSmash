@@ -54,7 +54,7 @@ Estado tras la intervención:
 | A-14 | Baja | Mantenimiento | Docstrings de escenas describían un contrato de `update()` que no era el real; función `_center_x` duplicada. | Corregido |
 | A-15 | Baja | Rendimiento | `_draw_fps` creaba una fuente nueva en cada frame. | Corregido |
 | A-16 | Baja | Código | Imports de `PlayerState` dentro de bucles y `hasattr` repetidos. | Corregido |
-| A-17 | **Alta** | Legal | El repo no tiene licencia. | **Abierto** |
+| A-17 | **Alta** | Legal | El repo no tenía licencia. | Corregido (MIT) |
 | A-18 | Media | UX | Sin navegación de menús por teclado, gamepad ni remapeo de teclas. | **Abierto** |
 | A-19 | Media | Producto | Resolución fija 1280×720, sin pantalla completa ni escalado configurable. | **Abierto** |
 | A-20 | Baja | Producto | Un solo escenario y sin música. | **Abierto** |
@@ -141,9 +141,7 @@ Comprobaciones adicionales:
 
 ## Recomendaciones abiertas (priorizadas)
 
-1. **Añadir `LICENSE`.** Es la decisión legal más importante antes de aceptar
-   contribuciones o distribuir binarios.
-2. **Playtest humano.** Ajustar knockback, blast zones y ventanas de combo con
+1. **Playtest humano.** Ajustar knockback, blast zones y ventanas de combo con
    dos jugadores reales. Los tests validan regresiones, no diversión.
 3. **Soporte de gamepad y remapeo.** `settings` ya tiene mapas de controles;
    falta UI y persistencia.
@@ -164,5 +162,5 @@ Comprobaciones adicionales:
 El núcleo del juego es sólido y legible. Con las correcciones aplicadas, tests y
 documentación, el repositorio pasa de “prototipo que funciona en la máquina del
 autor” a una base mantenible. Los riesgos restantes son principalmente de
-producto (contenido, input, resolución) y legales (licencia), no de
+producto (contenido, input, resolución) y de distribución (releases), no de
 arquitectura.

@@ -21,6 +21,7 @@ Auditoría técnica, corrección de bugs y base de mantenimiento.
 - Documentación de arquitectura (`docs/ARQUITECTURA.md`) y auditoría
   (`docs/AUDITORIA.md`).
 - `CONTRIBUTING.md` y este `CHANGELOG.md`.
+- Licencia MIT (`LICENSE`).
 - Capturas de título y gameplay generadas desde el propio juego.
 - `tools/capture_screenshots.py` para regenerarlas.
 - Callback `Player.on_shield_break` y partículas de rotura de escudo.
